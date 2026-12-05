@@ -35,6 +35,23 @@ function excerpt(text, limit) {
   return text.slice(0, half) + ' […] ' + text.slice(-half);
 }
 
+const REQUEST_HEADING = 'Latest user request before this checkpoint (quoted):\n';
+
+function preserveUserRequest(result, messages) {
+  let request;
+  for (const message of messages) {
+    if (message.role !== 'user') continue;
+    if (message.source?.kind === 'user') {
+      const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
+      if (text) request = REQUEST_HEADING + excerpt(text, 4200);
+    } else if (message.source?.kind === 'compact-checkpoint') {
+      const quoted = message.content.findLast(block => block.type === 'text' && block.text.startsWith(REQUEST_HEADING));
+      if (quoted) request = quoted.text;
+    }
+  }
+  return request ? { ...result, summary: [...result.summary, { type: 'text', text: request }] } : result;
+}
+
 // Only use visible conversation content. In particular, a tool's image bytes,
 // the model's reasoning and provider replay state must never enter a checkpoint.
 function localCheckpoint(messages, route) {
@@ -80,7 +97,7 @@ export function createGuardedEngine(Base, budget, backoff, measure) {
       const { tokens, window, output } = await budget(agent, signal);
       if (!nearCapacity(tokens, window, output)) {
         try {
-          return await super.summarize(input, agent, signal);
+          return preserveUserRequest(await super.summarize(input, agent, signal), input.messages);
         } catch (error) {
           signal?.throwIfAborted();
           if (!['MAX_TOKENS', 'CONTEXT_WINDOW_EXCEEDED', 'TIMEOUT'].includes(error.code) &&
@@ -88,7 +105,7 @@ export function createGuardedEngine(Base, budget, backoff, measure) {
         }
       }
       signal?.throwIfAborted();
-      return localCheckpoint(input.messages, route);
+      return preserveUserRequest(localCheckpoint(input.messages, route), input.messages);
     }
 
     async compactIfNeeded(agent, trigger, signal) {

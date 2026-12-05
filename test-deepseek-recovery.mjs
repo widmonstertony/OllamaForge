@@ -123,6 +123,21 @@ selection.provider = 'cloud';
 failure = Object.assign(new Error('truncated'), { code: 'MAX_TOKENS' });
 await assert.rejects(() => summarizer.summarize(input, owner), /truncated/);
 
+selection.provider = 'ollamaforge-local';
+class OmittingSummary {
+  async summarize() { return { summary: [{ type: 'text', text: 'Reviewed some files' }], llmStreamCall: true }; }
+}
+const RetainingSummary = createGuardedEngine(OmittingSummary, async () => ({ tokens: 90000, window: 131072, output: 8192 }));
+const retaining = new RetainingSummary();
+const first = await retaining.summarize(input, owner);
+assert.match(first.summary.at(-1).text, /Keep the existing project$/);
+assert.equal(first.llmStreamCall, true);
+const previousCheckpoint = { role: 'user', source: { kind: 'compact-checkpoint' }, content: first.summary };
+const second = await retaining.summarize({ messages: [previousCheckpoint] }, owner);
+assert.deepEqual(second.summary, first.summary);
+const newer = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'New verification criteria' }] };
+assert.match((await retaining.summarize({ messages: [previousCheckpoint, newer] }, owner)).summary.at(-1).text, /New verification criteria$/);
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'of-recovery-'));
 try {
   const source = path.join(root, '旧项目'), target = path.join(root, 'new project');
