@@ -13,7 +13,8 @@ function shellProbe(exec) {
   const lineRead = /^sed -n '[0-9]+(,[0-9]+)?p' [A-Za-z0-9_.\/-]+$/.test(command);
   const search = /^grep -n "[A-Za-z0-9_. |\\-]+" [A-Za-z0-9_.\/-]+ \| head -[0-9]+$/.test(command);
   const readOnly = lineRead || search;
-  if (!readOnly && (command.length < 512 || !command.includes('\n'))) return;
+  const inlineProbe = /^(?:python3?|node) - <<['"]?[A-Za-z_][A-Za-z_0-9]*['"]?\n/.test(command);
+  if (!readOnly && !inlineProbe && (command.length < 512 || !command.includes('\n'))) return;
   const { description, ...execution } = args;
   return { key: fingerprint(Object.entries(execution).sort(([a], [b]) => a.localeCompare(b))), readOnly };
 }
@@ -34,11 +35,14 @@ export function apply(ctx) {
       recent.delete(agent);
       return next();
     }
-    if ((history.results.get(probe.key)?.count ?? 0) >= 2) {
+    const previous = history.results.get(probe.key);
+    if (previous && previous.count >= (previous.missingFile ? 1 : 2)) {
       history.denials++;
       return {
         kind: 'deny',
-        reason: '这条命令已返回两次相同结果。请使用已有输出，执行下一项不同的操作，或向用户说明具体阻塞。不要再次提交同一命令。',
+        reason: previous.missingFile
+          ? '这条只读命令已经确认路径不存在。用 glob 或 grep 定位文件或符号，确认路径后再读取。请勿再次提交原命令。'
+          : '这条命令已返回两次相同结果。请使用已有输出，执行下一项不同的操作，或向用户说明具体阻塞。不要再次提交同一命令。',
       };
     }
     return next();
@@ -51,8 +55,10 @@ export function apply(ctx) {
     const result = fingerprint(response.content);
     const previous = history.results.get(probe.key);
     const count = previous?.result === result ? previous.count + 1 : 1;
+    const missingFile = probe.readOnly && response.content?.some(block =>
+      block.type === 'text' && /(?:^|\n)(?:sed|grep): [^\n]+: No such file or directory\b/.test(block.text));
     history.results.delete(probe.key);
-    history.results.set(probe.key, { result, count });
+    history.results.set(probe.key, { result, count, missingFile });
     if (history.results.size > 4) history.results.delete(history.results.keys().next().value);
     history.denials = 0;
     recent.set(exec.agent, history);
