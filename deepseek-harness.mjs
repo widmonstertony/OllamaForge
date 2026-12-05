@@ -473,8 +473,11 @@ export function testHarness() {
 }
 
 export function runHarnessTask(task, cwd) {
+  // Locate the isolated profile beneath the installed runtime so package
+  // imports resolve there even when the task's working directory is elsewhere.
+  const sessionHome = fs.mkdtempSync(path.join(RUNTIME, 'headless-'));
   return new Promise((resolve, reject) => execFile(process.execPath, args('headless', ['--json', task]), {
-    cwd, env: { ...environment(), DSH_HOME: path.join(cwd, '.harness-home') }, windowsHide: true, timeout: 600000, maxBuffer: 8 * 1024 * 1024,
+    cwd, env: { ...environment(), DSH_HOME: sessionHome }, windowsHide: true, timeout: 600000, maxBuffer: 8 * 1024 * 1024,
   }, (error, stdout, stderr) => {
     fs.writeFileSync(path.join(cwd, 'events.jsonl'), stdout);
     fs.writeFileSync(path.join(cwd, 'stderr.log'), stderr);
