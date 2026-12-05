@@ -208,7 +208,16 @@ function ensureInstalled() {
   run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...DSH_PACKAGES.map(name => `${name}@${DSH_VERSION}`)], { stdio: 'inherit' });
 }
 
-function environment() { return { ...process.env, DSH_HOME: HOME, [LOCAL_KEY]: 'local-endpoint-no-auth' }; }
+function environment() {
+  const env = { ...process.env, DSH_HOME: HOME, [LOCAL_KEY]: 'local-endpoint-no-auth' };
+  // Git's per-process config bundle belongs to the invoking client. Harness
+  // filters inherited credential entries from tool processes. Passing the count
+  // without its keys makes even read-only Git commands fail before they start.
+  for (const key of Object.keys(env)) {
+    if (/^GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_\d+)$/.test(key)) delete env[key];
+  }
+  return env;
+}
 function args(profile, extra = []) { return [BIN, profile, '--patch', PATCH, '--patch', path.join(RUNTIME, `${profile}-guard.patch.yml`), ...extra]; }
 function windowsBackground(action = []) {
   return windowsScript('Start-DeepSeekHarness.ps1', action);
