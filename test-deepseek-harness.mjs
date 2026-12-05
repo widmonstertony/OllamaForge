@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConnection, buildHarnessPatch, auditControlEvents, withDefaultHarnessLocale } from './deepseek-harness.mjs';
 import { projectNativeResult } from './deepseek-native-provider.mjs';
 import { createRestartHandler } from './deepseek-restart-guard.mjs';
+import { INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 
 let closedInitiators = 0;
 let busy = true;
@@ -162,6 +163,11 @@ assert.deepEqual(Object.values(alternatePatch[0].config.providers).map(({ baseUR
 ]);
 assert.equal(alternatePatch[3].config.modelPolicies[1].provider, 'ollamaforge-local-alt');
 assert.equal(resolveHarnessOptions({ command: 'launch' }, alternate)['extra-base-url'], 'http://127.0.0.1:3091/v1');
+const kv4Patch = buildHarnessPatch({ ...alternate, additionalModels: [{ ...alternate.additionalModels[0], model: MLX_KV4_MODEL }] });
+const kv4Providers = kv4Patch[0].config.providers;
+assert.equal(kv4Providers['ollamaforge-local'].streamIdleTimeoutMs, INFERENCE_TIMEOUT_MS);
+assert.equal(kv4Providers['ollamaforge-local-alt'].streamIdleTimeoutMs, MLX_KV4_OUTPUT_TIMEOUT_MS);
+assert.deepEqual(kv4Providers['ollamaforge-local-alt'].retryPolicy.retryableCodes, ['RATE_LIMIT']);
 const mixedInputs = await discoverConnection({
   'base-url': 'http://localhost:9999/v1', model: 'long', context: 131072,
   'extra-model': 'short', 'extra-context': 65536,

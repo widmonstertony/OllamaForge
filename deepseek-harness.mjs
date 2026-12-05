@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
-import { INFERENCE_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
+import { INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 
 export const DSH_VERSION = '0.2.1-rc.2';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
@@ -184,13 +184,16 @@ export function buildHarnessPatch(connection) {
   const primary = models.filter(model => !alternate.includes(model));
   const alternateURL = alternate[0]?.baseURL;
   if (alternate.some(model => model.baseURL !== alternateURL)) throw new Error('Use one alternate local endpoint.');
+  const hasKV4Alternate = alternate.some(model => model.model === MLX_KV4_MODEL);
   const controls = connection.toolProfile === 'local-controls' ? [{ id: 'ollamaforge-local-controls', name: pathToFileURL(path.join(ROOT, 'deepseek-local-tools.mjs')).href }] : [];
   const nativeBrowser = connection.browserMode === 'native';
   const provider = (endpoint, available, displayName, images) => ({
     displayName, apiKeyEnv: LOCAL_KEY, api: connection.api,
     ...(endpoint === 'http://127.0.0.1:8080/v1' ? { reasoning: 'off' } : {}),
-    baseURL: validateLocalURL(endpoint), timeoutMs: INFERENCE_TIMEOUT_MS, streamIdleTimeoutMs: INFERENCE_TIMEOUT_MS,
-    retryPolicy: { mode: 'normal', maxRetries: 1 },
+    baseURL: validateLocalURL(endpoint), timeoutMs: INFERENCE_TIMEOUT_MS,
+    streamIdleTimeoutMs: endpoint === alternateURL && hasKV4Alternate ? MLX_KV4_OUTPUT_TIMEOUT_MS : INFERENCE_TIMEOUT_MS,
+    retryPolicy: { mode: 'normal', maxRetries: 1,
+      ...(endpoint === alternateURL && hasKV4Alternate ? { retryableCodes: ['RATE_LIMIT'] } : {}) },
     models: available.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
       maxTokens: Math.min(8192, Math.floor(model.contextWindow / 4)), input: (model.images ?? images) ? ['text', 'image'] : ['text'],
       reasoningEfforts: endpoint === 'http://127.0.0.1:8080/v1' ? { off: 'none', high: 'high' } : false })),

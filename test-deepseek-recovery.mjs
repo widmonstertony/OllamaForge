@@ -7,7 +7,7 @@ import { localCompactionPolicy, CompactionBackoff, createGuardedEngine, rewriteC
 import { preserveHarnessWork } from './deepseek-recovery.mjs';
 import { completedSessionSnapshot } from './deepseek-migrate-session.mjs';
 import { resolveProjectWorkspace } from './deepseek-harness.mjs';
-import { INFERENCE_TIMEOUT_MS, localInferenceFetch } from './deepseek-inference-fetch.mjs';
+import { INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, localInferenceFetch } from './deepseek-inference-fetch.mjs';
 
 const fetchCalls = [];
 class RecordedAgent {
@@ -45,6 +45,12 @@ const alternateFetch = localInferenceFetch({ ...mlx, additionalModels: [{ baseUR
 alternateFetch('http://127.0.0.1:3091/v1/chat/completions', init);
 assert.equal(fetchCalls.at(-1)[0], 'undici');
 assert.equal(fetchCalls.at(-1)[2].body, init.body);
+const kv4Fetch = localInferenceFetch({ ...mlx, additionalModels: [{ model: MLX_KV4_MODEL, baseURL: 'http://127.0.0.1:3091/v1' }] }, transport, nativeFetch);
+kv4Fetch('http://127.0.0.1:3091/v1/chat/completions', init);
+assert.equal(fetchCalls.at(-1)[2].dispatcher.options.bodyTimeout, 90_000);
+assert.ok(fetchCalls.at(-1)[2].dispatcher.options.headersTimeout >= INFERENCE_TIMEOUT_MS);
+kv4Fetch(mlxURL, { ...init, body: explicit });
+assert.ok(fetchCalls.at(-1)[2].dispatcher.options.bodyTimeout >= INFERENCE_TIMEOUT_MS);
 console.log('PASS: only local model requests use the matching Undici transport and extended deadlines.');
 
 for (const window of [8192, 32768, 65536, 131072]) {

@@ -2,18 +2,22 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
 export const INFERENCE_TIMEOUT_MS = 600_000;
+export const MLX_KV4_MODEL = 'huihui-qwen3.8-27b-abliterated-mlx-kv4-128k';
+export const MLX_KV4_OUTPUT_TIMEOUT_MS = 2_400_000;
+const MLX_KV4_BODY_IDLE_MS = 90_000;
 
 export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) {
   const baseURL = connection.baseURL.replace(/\/$/, '');
   const chat = new URL(`${baseURL}/chat/completions`).href;
-  const endpoints = new Set([connection, ...(connection.additionalModels ?? [])].flatMap(model => {
+  const routes = new Map([connection, ...(connection.additionalModels ?? [])].flatMap(model => {
     if (!model.baseURL) return [];
     const url = new URL(model.baseURL);
     if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
       || url.username || url.password || url.search || url.hash) return [];
     const root = url.href.replace(/\/$/, '');
-    return [`${root}/chat/completions`, `${root}/responses`];
+    return [[`${root}/chat/completions`, root], [`${root}/responses`, root]];
   }));
+  const kv4URL = connection.additionalModels?.find(model => model.model === MLX_KV4_MODEL && model.baseURL)?.baseURL;
   // This is the OllamaForge MLX adapter and model, not arbitrary OpenAI
   // compatible servers. Leave the worker's hard-window fallback in place.
   const mlx = baseURL === 'http://127.0.0.1:3081/v1'
@@ -22,12 +26,15 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
   // The SDK owns cancellation and retries. The HTTP parser must not cut off
   // cold starts or long prefills before those configured deadlines.
   const dispatcher = new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: INFERENCE_TIMEOUT_MS + 5_000 });
+  // The KV4 worker sends SSE comments during prefill. They count as wire
+  // progress for Undici even though Harness only sees generated model events.
+  const kv4Dispatcher = kv4URL && new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: MLX_KV4_BODY_IDLE_MS });
   return (input, init) => {
     const url = input instanceof URL ? input.href : input;
-    if (init?.method !== 'POST' || !endpoints.has(url) || init.dispatcher) {
+    if (init?.method !== 'POST' || !routes.has(url) || init.dispatcher) {
       return defaultFetch(input, init);
     }
-    const options = { ...init, dispatcher };
+    const options = { ...init, dispatcher: kv4Dispatcher && routes.get(url) === kv4URL ? kv4Dispatcher : dispatcher };
     if (mlx && url === chat && typeof options.body === 'string') {
       // Harness already maintains the durable conversation checkpoint. At
       // MLX's 75% default, a separate summary can re-prefill the same long
