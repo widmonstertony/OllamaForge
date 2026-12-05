@@ -222,4 +222,23 @@ assert.match((await post(nativeRead, file(nativeRead), accepted)).content[0].tex
 assert.deepEqual(await post(nativeRead, file(nativeRead, 'changed'), accepted), accepted());
 await step({ agent: nativeRead.agent, step: 1, messages: [] }, allow);
 assert.deepEqual(await post(nativeRead, file(nativeRead), accepted), accepted());
+
+const observer = {};
+const enter = async () => ({ kind: 'enter', messages: [] });
+const outcome = text => ({ isError: false, content: [{ type: 'text', text }] });
+const reportBatch = async (index, stableOutput = 'same page', secondCommand = 'curl second') => {
+  for (const [command, result] of [['curl first', stableOutput], [secondCommand, `page revision ${index}`]]) {
+    await post({ ...shell, agent: observer, arguments: { command, description: `revision ${index}` } }, outcome(result), accepted);
+  }
+  return step({ agent: observer, step: index + 1, messages: [] }, enter);
+};
+assert.equal((await reportBatch(1)).messages.length, 0);
+assert.equal((await reportBatch(2)).messages.length, 0);
+assert.match((await reportBatch(3)).messages[0].content[0].text, /同一组工具调用已执行三次/);
+assert.equal((await reportBatch(4)).kind, 'enter');
+assert.equal((await reportBatch(5)).kind, 'reject');
+assert.equal((await reportBatch(6, 'same page', 'curl third')).messages.length, 0);
+for (let index = 7; index < 13; index++) {
+  assert.equal((await reportBatch(index, `new stable result ${index}`, 'curl third')).messages.length, 0);
+}
 console.log('PASS: short probes and repeated reads are bounded; missing paths receive immediate lookup guidance.');

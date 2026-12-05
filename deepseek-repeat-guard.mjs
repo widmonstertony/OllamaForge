@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export const name = 'ollamaforge-repeat-guard';
+const BATCH_TOOLS = new Set(['bash', 'read', 'grep', 'glob']);
 
 function fingerprint(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -22,13 +23,40 @@ function shellProbe(exec) {
 export function apply(ctx) {
   const recent = new WeakMap();
   const fileReads = new WeakMap();
-  ctx.on('agent/pre-step', ({ agent, messages, step }, next) => {
+  const batches = new WeakMap();
+  ctx.on('agent/pre-step', async ({ agent, messages, step }, next) => {
     if (step === 1 || messages.some(message => message.source?.kind === 'user')) {
       recent.delete(agent);
       fileReads.delete(agent);
+      batches.delete(agent);
     }
     if ((recent.get(agent)?.denials ?? 0) >= 2) return { kind: 'reject' };
-    return next();
+    const batch = batches.get(agent);
+    if (!batch) return next();
+    const completed = batch.otherTool || batch.calls.length < 2 ? [] : batch.calls.sort();
+    const previous = batch.previous;
+    // Compare a complete tool batch, allowing for volatile pages alongside
+    // unchanged results. A different action or substantive new batch resets it.
+    const repeated = completed.length > 0 && completed.length === previous.length
+      && completed.every(([call], slot) => call === previous[slot][0])
+      && completed.some(([, output], slot) => output === previous[slot][1]);
+    batch.runs = repeated ? batch.runs + 1 : 1;
+    batch.previous = completed;
+    batch.calls = [];
+    batch.otherTool = false;
+    if (batch.runs >= 5) return { kind: 'reject' };
+    const decision = await next();
+    if (batch.runs !== 3 || decision.kind !== 'enter') return decision;
+    const notice = {
+      id: randomUUID(), role: 'user', source: {
+        kind: name, form: 'notice', summary: '同一组探测已执行三次',
+      },
+      content: [{
+        type: 'text',
+        text: '同一组工具调用已执行三次，部分结果始终相同。复用这些结果，执行下一项不同的工作，或说明具体阻塞。请勿再提交这一组调用。',
+      }],
+    };
+    return { ...decision, messages: [...decision.messages, notice] };
   });
   ctx.on('tools/pre-execute', async (exec, next) => {
     const { agent } = exec;
@@ -70,6 +98,17 @@ export function apply(ctx) {
   });
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next();
+    if (exec.agent && !exec.parent && !exec.signal.aborted) {
+      const batch = batches.get(exec.agent) ?? { calls: [], previous: [], runs: 0, otherTool: false };
+      if (BATCH_TOOLS.has(exec.name)) {
+        const { description, ...args } = exec.arguments ?? {};
+        const call = fingerprint([exec.name, Object.entries(args).sort(([a], [b]) => a.localeCompare(b))]);
+        batch.calls.push([call, fingerprint(result.content ?? [])]);
+      } else {
+        batch.otherTool = true;
+      }
+      batches.set(exec.agent, batch);
+    }
     if (exec.name !== 'read' || !exec.agent || exec.parent || exec.signal.aborted
       || result.isError || decision.kind !== 'accept' || 'value' in decision || decision.content) return decision;
     // Evaluate the actual read first so changes made by any tool are visible.
