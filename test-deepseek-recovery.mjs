@@ -205,6 +205,17 @@ assert.equal((await pre(grep, allow)).kind, 'allow');
 const missing = { ...sed, agent: {}, arguments: { command: "sed -n '1,220p' App/MissingView.swift" } };
 await execute(missing, async () => ({ content: [{ type: 'text', text: 'sed: App/MissingView.swift: No such file or directory' }] }));
 assert.match((await pre(missing, allow)).reason, /glob 或 grep/);
+const inventory = { ...shell, agent: {}, arguments: { command: 'find /fixture -name "*.swift" -o -name "*.js" | head -50' } };
+for (let i = 0; i < 2; i++) {
+  inventory.arguments.description = `Scan ${i + 1}`;
+  assert.equal((await pre(inventory, allow)).kind, 'allow');
+  await execute(inventory, priorOutput);
+}
+assert.equal((await pre(inventory, allow)).kind, 'deny');
+const mutation = { ...inventory, arguments: { command: 'find /fixture -name "*.swift" -delete' } };
+await execute(mutation, priorOutput);
+await execute(mutation, priorOutput);
+assert.equal((await pre(mutation, allow)).kind, 'allow');
 const inline = { ...shell, agent: {}, arguments: { command: "python3 - <<'PY'\nprint('same probe')\nPY" } };
 for (let i = 0; i < 2; i++) {
   assert.equal((await pre(inline, allow)).kind, 'allow');

@@ -13,7 +13,8 @@ function shellProbe(exec) {
   const { command } = args;
   const lineRead = /^sed -n '[0-9]+(,[0-9]+)?p' [A-Za-z0-9_.\/-]+$/.test(command);
   const search = /^grep -n "[A-Za-z0-9_. |\\-]+" [A-Za-z0-9_.\/-]+ \| head -[0-9]+$/.test(command);
-  const readOnly = lineRead || search;
+  const inventory = /^find [A-Za-z0-9_.\/-]+ -name "[A-Za-z0-9_.*?-]+"(?: -o -name "[A-Za-z0-9_.*?-]+")* \| head -[0-9]+$/.test(command);
+  const readOnly = lineRead || search || inventory;
   const inlineProbe = /^(?:python3?|node) - <<['"]?[A-Za-z_][A-Za-z_0-9]*['"]?\n/.test(command);
   if (!readOnly && !inlineProbe && (command.length < 512 || !command.includes('\n'))) return;
   const { description, ...execution } = args;
