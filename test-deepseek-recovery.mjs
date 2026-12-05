@@ -226,6 +226,16 @@ const mutation = { ...inventory, arguments: { command: 'find /fixture -name "*.s
 await execute(mutation, priorOutput);
 await execute(mutation, priorOutput);
 assert.equal((await pre(mutation, allow)).kind, 'allow');
+const gitCheck = { ...shell, agent: {}, arguments: {
+  command: 'cd /fixture && git diff --stat -- App/ Tests/; echo "exit=$?"; echo "=== check App dir clean ==="; git status --short App/ Tests/',
+} };
+await execute(gitCheck, priorOutput);
+await execute(gitCheck, priorOutput);
+assert.match((await pre(gitCheck, allow)).reason, /两次相同结果/);
+const gitWrite = { ...gitCheck, arguments: { command: 'cd /fixture && git add -- App/; git status --short App/' } };
+await execute(gitWrite, priorOutput);
+await execute(gitWrite, priorOutput);
+assert.equal((await pre(gitWrite, allow)).kind, 'allow');
 const inline = { ...shell, agent: {}, arguments: { command: "python3 - <<'PY'\nprint('same probe')\nPY" } };
 for (let i = 0; i < 2; i++) {
   assert.equal((await pre(inline, allow)).kind, 'allow');

@@ -7,6 +7,13 @@ function fingerprint(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+function gitInspection(command) {
+  const statusOrDiff = /^git (?:status|diff)(?: [A-Za-z0-9_.,/=-]+)*$/;
+  const segments = command.split(/\s*(?:&&|;)\s*/);
+  return segments.some(segment => statusOrDiff.test(segment)) && segments.every(segment =>
+    statusOrDiff.test(segment) || /^cd [A-Za-z0-9_.\/-]+$/.test(segment) || /^echo "[ A-Za-z0-9_=\-?$.]+"$/.test(segment));
+}
+
 function shellProbe(exec) {
   const args = exec.arguments;
   if (exec.name !== 'bash' || exec.parent || typeof args?.command !== 'string') return;
@@ -14,7 +21,7 @@ function shellProbe(exec) {
   const lineRead = /^sed -n '[0-9]+(,[0-9]+)?p' [A-Za-z0-9_.\/-]+$/.test(command);
   const search = /^grep -n "[A-Za-z0-9_. |\\-]+" [A-Za-z0-9_.\/-]+ \| head -[0-9]+$/.test(command);
   const inventory = /^find [A-Za-z0-9_.\/-]+ -name "[A-Za-z0-9_.*?-]+"(?: -o -name "[A-Za-z0-9_.*?-]+")* \| head -[0-9]+$/.test(command);
-  const readOnly = lineRead || search || inventory;
+  const readOnly = lineRead || search || inventory || gitInspection(command);
   const inlineProbe = /^(?:python3?|node) - <<['"]?[A-Za-z_][A-Za-z_0-9]*['"]?\n/.test(command);
   if (!readOnly && !inlineProbe && (command.length < 512 || !command.includes('\n'))) return;
   const { description, ...execution } = args;
