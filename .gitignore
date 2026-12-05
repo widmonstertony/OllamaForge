@@ -40,6 +40,7 @@
 !DESKTOP-CONTROL.md
 !deepseek-harness.mjs
 !deepseek-inference-fetch.mjs
+!deepseek-mlx-stream-progress.py
 !deepseek-repeat-guard.mjs
 !deepseek-local-tools.mjs
 !deepseek-restart-guard.mjs
