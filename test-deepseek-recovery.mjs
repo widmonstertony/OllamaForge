@@ -157,6 +157,10 @@ const checkpointSummary = new CheckpointSummary();
 const manualResult = await checkpointSummary.compactNow(alternateOwner, new AbortController().signal);
 assert.match(manualResult.summary.at(-1).text, /Keep the existing project$/);
 assert.equal(manualResult.llmStreamCall, undefined);
+const automaticResult = await checkpointSummary.summarize(input, alternateOwner);
+assert.deepEqual(automaticResult, manualResult, 'Automatic KV4 compaction must not issue a second long prefill.');
+await assert.rejects(() => checkpointSummary.summarize(input, alternateOwner, AbortSignal.abort()), { name: 'AbortError' });
+alternateOwner.options.model = 'another-local-model';
 assert.equal((await checkpointSummary.summarize(input, alternateOwner)).llmStreamCall, true);
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'of-recovery-'));
