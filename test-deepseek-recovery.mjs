@@ -41,6 +41,10 @@ assert.deepEqual(JSON.parse(fetchCalls.at(-1)[2].body), {
 const explicit = JSON.stringify({ ...mlxBody, context_management: [] });
 mlxFetch(mlxURL, { ...init, body: explicit });
 assert.equal(fetchCalls.at(-1)[2].body, explicit);
+const alternateFetch = localInferenceFetch({ ...mlx, additionalModels: [{ baseURL: 'http://127.0.0.1:3091/v1' }] }, transport, nativeFetch);
+alternateFetch('http://127.0.0.1:3091/v1/chat/completions', init);
+assert.equal(fetchCalls.at(-1)[0], 'undici');
+assert.equal(fetchCalls.at(-1)[2].body, init.body);
 console.log('PASS: only local model requests use the matching Undici transport and extended deadlines.');
 
 for (const window of [8192, 32768, 65536, 131072]) {

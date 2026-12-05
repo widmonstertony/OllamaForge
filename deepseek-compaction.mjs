@@ -3,6 +3,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const name = 'ollamaforge-bounded-compaction';
 export const inject = ['llm', 'tokenMeter', 'sessions'];
+export const PRIMARY_LOCAL_PROVIDER = 'ollamaforge-local';
+export const ALTERNATE_LOCAL_PROVIDER = 'ollamaforge-local-alt';
+
+function localProvider(id) {
+  return id === PRIMARY_LOCAL_PROVIDER || id === ALTERNATE_LOCAL_PROVIDER;
+}
 
 export function localCompactionPolicy(contextWindow) {
   if (!Number.isInteger(contextWindow) || contextWindow < 4096) throw new Error('Invalid context capacity.');
@@ -92,7 +98,7 @@ export function createGuardedEngine(Base, budget, backoff, measure) {
   return class GuardedCompaction extends Base {
     async summarize(input, agent, signal) {
       const route = agent.session.requestHeader()?.config ?? agent.options;
-      if (route.provider !== 'ollamaforge-local') return super.summarize(input, agent, signal);
+      if (!localProvider(route.provider)) return super.summarize(input, agent, signal);
       signal?.throwIfAborted();
       const { tokens, window, output } = await budget(agent, signal);
       if (!nearCapacity(tokens, window, output)) {
@@ -129,7 +135,7 @@ export async function apply(ctx, config) {
   const backoff = new CompactionBackoff();
   const budget = async (agent, signal) => {
     const route = agent.session.requestHeader()?.config ?? agent.options;
-    if (route.provider !== 'ollamaforge-local') return null;
+    if (!localProvider(route.provider)) return null;
     const info = await ctx.llm.resolveModelInfo(route.provider, route.model, signal);
     return { tokens: ctx.tokenMeter.measure(agent.session).totalTokens, window: info.context.contextWindow, output: route.maxTokens ?? info.defaultMaxTokens ?? 8192 };
   };

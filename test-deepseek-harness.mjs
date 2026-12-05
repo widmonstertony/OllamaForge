@@ -150,6 +150,18 @@ assert.deepEqual(selectablePatch[0].config.providers['ollamaforge-local'].models
   [['short', 65536], ['long', 131072]]);
 assert.equal(selectablePatch[1].config.model, 'short');
 assert.deepEqual(selectablePatch[3].config.modelPolicies.map(policy => policy.model), ['short', 'long']);
+const alternateArgs = parseHarnessArgs(['launch', '--base-url', 'http://127.0.0.1:3081/v1', '--model', 'main',
+  '--context', '131072', '--extra-model', 'comparison', '--extra-context', '131072', '--extra-base-url', 'http://127.0.0.1:3091/v1']);
+const alternate = await discoverConnection(alternateArgs, async url => ({ data: url.includes(':3091')
+  ? [{ id: 'comparison', input_modalities: ['text'] }] : [{ id: 'main', input_modalities: ['text', 'image'] }] }));
+const alternatePatch = buildHarnessPatch(alternate);
+assert.equal(alternatePatch[1].config.model, 'main');
+assert.deepEqual(Object.values(alternatePatch[0].config.providers).map(({ baseURL, models }) => [baseURL, models[0].id, models[0].input]), [
+  ['http://127.0.0.1:3081/v1', 'main', ['text', 'image']],
+  ['http://127.0.0.1:3091/v1', 'comparison', ['text']],
+]);
+assert.equal(alternatePatch[3].config.modelPolicies[1].provider, 'ollamaforge-local-alt');
+assert.equal(resolveHarnessOptions({ command: 'launch' }, alternate)['extra-base-url'], 'http://127.0.0.1:3091/v1');
 const mixedInputs = await discoverConnection({
   'base-url': 'http://localhost:9999/v1', model: 'long', context: 131072,
   'extra-model': 'short', 'extra-context': 65536,

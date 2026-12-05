@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
+import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
 import { INFERENCE_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 
 export const DSH_VERSION = '0.2.1-rc.2';
@@ -27,7 +27,7 @@ export function parseHarnessArgs(args) {
     const key = args[i];
     if (key === '--no-open') { options.noOpen = true; continue; }
     if (key === '--apply' && options.command === 'repair-workspace') { options.apply = true; continue; }
-    if (!['--base-url', '--model', '--context', '--extra-model', '--extra-context', '--tool-profile', '--browser-mode', '--api', '--port', '--workspace'].includes(key) || !args[i + 1]) throw new Error(`Invalid option: ${key}`);
+    if (!['--base-url', '--model', '--context', '--extra-model', '--extra-context', '--extra-base-url', '--tool-profile', '--browser-mode', '--api', '--port', '--workspace'].includes(key) || !args[i + 1]) throw new Error(`Invalid option: ${key}`);
     options[key.slice(2)] = args[++i];
   }
   options.port = Number(options.port);
@@ -35,7 +35,7 @@ export function parseHarnessArgs(args) {
   for (const key of ['context', 'extra-context']) {
     if (options[key] != null && (!Number.isInteger(Number(options[key])) || Number(options[key]) < 4096)) throw new Error('Context must be an integer >=4096.');
   }
-  if ((options['extra-model'] != null || options['extra-context'] != null) &&
+  if ((options['extra-model'] != null || options['extra-context'] != null || options['extra-base-url'] != null) &&
       (!options['base-url'] || !options['extra-model'] || !options['extra-context'])) {
     throw new Error('An extra model requires --base-url, --extra-model and --extra-context.');
   }
@@ -43,12 +43,13 @@ export function parseHarnessArgs(args) {
   if (options['browser-mode'] && !['isolated', 'native'].includes(options['browser-mode'])) throw new Error('Browser mode must be isolated or native.');
   if (options.api && !['openai-responses', 'openai-completions'].includes(options.api)) throw new Error('Unsupported API protocol.');
   if (options['base-url']) validateLocalURL(options['base-url']);
+  if (options['extra-base-url']) validateLocalURL(options['extra-base-url']);
   return options;
 }
 
 /** Preserve a configured connection on ordinary launch/test invocations. */
 export function resolveHarnessOptions(options, saved = {}, explicitPort = false) {
-  const changingConnection = ['base-url', 'model', 'context', 'api', 'extra-model', 'extra-context', 'additionalModels']
+  const changingConnection = ['base-url', 'model', 'context', 'api', 'extra-model', 'extra-context', 'extra-base-url', 'additionalModels']
     .some(key => options[key] != null);
   const previous = {};
   if (!changingConnection && saved.baseURL) {
@@ -57,6 +58,7 @@ export function resolveHarnessOptions(options, saved = {}, explicitPort = false)
     });
     const extra = saved.additionalModels?.[0];
     if (extra) Object.assign(previous, { 'extra-model': extra.model, 'extra-context': extra.contextWindow });
+    if (extra?.baseURL) previous['extra-base-url'] = extra.baseURL;
     if (saved.additionalModels?.length > 1) previous.additionalModels = saved.additionalModels.slice(1);
   }
   if (saved.toolProfile) previous['tool-profile'] = saved.toolProfile;
@@ -104,21 +106,37 @@ export async function discoverConnection(options, read = json) {
     const baseURL = validateLocalURL(options['base-url']);
     const listed = await read(`${baseURL}/models`);
     const byId = new Map((listed.data ?? []).map(item => [item.id, item]));
-    const inputCapability = model => {
-      const modalities = byId.get(model)?.input_modalities;
+    const inputCapability = item => {
+      const modalities = item?.input_modalities;
       return Array.isArray(modalities) ? { images: modalities.includes('image') } : {};
     };
     if (!byId.has(options.model)) throw new Error('Selected model is not listed by this endpoint.');
     const additionalModels = [
-      ...(options['extra-model'] ? [{ model: options['extra-model'], contextWindow: Number(options['extra-context']) }] : []),
+      ...(options['extra-model'] ? [{ model: options['extra-model'], contextWindow: Number(options['extra-context']),
+        ...(options['extra-base-url'] ? { baseURL: options['extra-base-url'] } : {}) }] : []),
       ...(options.additionalModels ?? []),
     ];
     const seen = new Set([options.model]);
+    let alternateURL;
+    let alternateModels;
+    const validatedModels = [];
     for (const extra of additionalModels) {
-      if (!byId.has(extra.model)) throw new Error('Extra model is not listed by this endpoint.');
+      const endpoint = extra.baseURL ? validateLocalURL(extra.baseURL) : baseURL;
+      if (endpoint !== baseURL) {
+        if (alternateURL && alternateURL !== endpoint) throw new Error('Use one alternate local endpoint.');
+        if (!alternateModels) {
+          alternateURL = endpoint;
+          const models = await read(`${endpoint}/models`);
+          alternateModels = new Map((models.data ?? []).map(item => [item.id, item]));
+        }
+      }
+      const model = (endpoint === baseURL ? byId : alternateModels).get(extra.model);
+      if (!model) throw new Error('Extra model is not listed by this endpoint.');
       if (seen.has(extra.model)) throw new Error('Extra model must differ from the default model and other extra models.');
       if (!Number.isInteger(extra.contextWindow) || extra.contextWindow < 4096) throw new Error('Context must be an integer >=4096.');
       seen.add(extra.model);
+      validatedModels.push({ model: extra.model, contextWindow: extra.contextWindow, ...inputCapability(model),
+        ...(endpoint !== baseURL ? { baseURL: endpoint } : {}) });
     }
     // Ordinary reconnects resolve to an explicit saved endpoint. Revalidate the
     // Strata capability rather than silently dropping screenshot support.
@@ -129,8 +147,8 @@ export async function discoverConnection(options, read = json) {
       images = health.images === true;
     }
     return { baseURL, model: options.model, contextWindow: Number(options.context), api: options.api ?? 'openai-responses',
-      ...(images == null ? inputCapability(options.model) : { images }),
-      ...(additionalModels.length ? { additionalModels: additionalModels.map(extra => ({ ...extra, ...inputCapability(extra.model) })) } : {}) };
+      ...(images == null ? inputCapability(byId.get(options.model)) : { images }),
+      ...(validatedModels.length ? { additionalModels: validatedModels } : {}) };
   }
   let strata;
   try { strata = await read('http://127.0.0.1:8080/health'); } catch { }
@@ -162,19 +180,27 @@ function harnessModelName(model) {
 export function buildHarnessPatch(connection) {
   validateLocalURL(connection.baseURL);
   const models = [connection, ...(connection.additionalModels ?? [])];
+  const alternate = models.filter(model => model.baseURL && model.baseURL !== connection.baseURL);
+  const primary = models.filter(model => !alternate.includes(model));
+  const alternateURL = alternate[0]?.baseURL;
+  if (alternate.some(model => model.baseURL !== alternateURL)) throw new Error('Use one alternate local endpoint.');
   const controls = connection.toolProfile === 'local-controls' ? [{ id: 'ollamaforge-local-controls', name: pathToFileURL(path.join(ROOT, 'deepseek-local-tools.mjs')).href }] : [];
   const nativeBrowser = connection.browserMode === 'native';
+  const provider = (endpoint, available, displayName, images) => ({
+    displayName, apiKeyEnv: LOCAL_KEY, api: connection.api,
+    ...(endpoint === 'http://127.0.0.1:8080/v1' ? { reasoning: 'off' } : {}),
+    baseURL: validateLocalURL(endpoint), timeoutMs: INFERENCE_TIMEOUT_MS, streamIdleTimeoutMs: INFERENCE_TIMEOUT_MS,
+    retryPolicy: { mode: 'normal', maxRetries: 1 },
+    models: available.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
+      maxTokens: Math.min(8192, Math.floor(model.contextWindow / 4)), input: (model.images ?? images) ? ['text', 'image'] : ['text'],
+      reasoningEfforts: endpoint === 'http://127.0.0.1:8080/v1' ? { off: 'none', high: 'high' } : false })),
+  });
   return [
-    { id: 'llm-pi-ai', config: { providers: { 'ollamaforge-local': {
-      displayName: 'OllamaForge Local', apiKeyEnv: LOCAL_KEY, api: connection.api,
-      ...(connection.baseURL === 'http://127.0.0.1:8080/v1' ? { reasoning: 'off' } : {}),
-      baseURL: connection.baseURL, timeoutMs: INFERENCE_TIMEOUT_MS, streamIdleTimeoutMs: INFERENCE_TIMEOUT_MS,
-      retryPolicy: { mode: 'normal', maxRetries: 1 },
-      models: models.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
-        maxTokens: Math.min(8192, Math.floor(model.contextWindow / 4)), input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
-        reasoningEfforts: connection.baseURL === 'http://127.0.0.1:8080/v1' ? { off: 'none', high: 'high' } : false })),
-    } } } },
-    { id: 'agent-default-model', config: { provider: 'ollamaforge-local', model: connection.model,
+    { id: 'llm-pi-ai', config: { providers: {
+      [PRIMARY_LOCAL_PROVIDER]: provider(connection.baseURL, primary, 'OllamaForge Local', connection.images),
+      ...(alternateURL ? { [ALTERNATE_LOCAL_PROVIDER]: provider(alternateURL, alternate, 'OllamaForge Local · Alternate', false) } : {}),
+    } } },
+    { id: 'agent-default-model', config: { provider: PRIMARY_LOCAL_PROVIDER, model: connection.model,
       ...(connection.baseURL === 'http://127.0.0.1:8080/v1' ? { reasoningEffort: 'off' } : {}) } },
     { insert: [
       ...controls,
@@ -187,7 +213,8 @@ export function buildHarnessPatch(connection) {
       ]),
     ] },
     { id: 'compaction-basic', config: {
-      modelPolicies: models.map(model => ({ provider: 'ollamaforge-local', model: model.model, ...localCompactionPolicy(model.contextWindow) })),
+      modelPolicies: models.map(model => ({ provider: alternate.includes(model) ? ALTERNATE_LOCAL_PROVIDER : PRIMARY_LOCAL_PROVIDER,
+        model: model.model, ...localCompactionPolicy(model.contextWindow) })),
     } },
   ];
 }
@@ -252,7 +279,7 @@ export function withDefaultHarnessLocale(rows = []) {
 export async function connectHarness(options) {
   const connection = await discoverConnection(options);
   if (connection.baseURL === 'http://127.0.0.1:11434/v1') {
-    await Promise.all([connection, ...(connection.additionalModels ?? [])].map(async model => {
+    await Promise.all([connection, ...(connection.additionalModels ?? []).filter(model => !model.baseURL)].map(async model => {
       try {
         const info = await json('http://127.0.0.1:11434/api/show', { model: model.model });
         const fields = ['format', 'quantization_level', 'parameter_size', 'runner'];

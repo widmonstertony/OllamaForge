@@ -6,7 +6,14 @@ export const INFERENCE_TIMEOUT_MS = 600_000;
 export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) {
   const baseURL = connection.baseURL.replace(/\/$/, '');
   const chat = new URL(`${baseURL}/chat/completions`).href;
-  const responses = new URL(`${baseURL}/responses`).href;
+  const endpoints = new Set([connection, ...(connection.additionalModels ?? [])].flatMap(model => {
+    if (!model.baseURL) return [];
+    const url = new URL(model.baseURL);
+    if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      || url.username || url.password || url.search || url.hash) return [];
+    const root = url.href.replace(/\/$/, '');
+    return [`${root}/chat/completions`, `${root}/responses`];
+  }));
   // This is the OllamaForge MLX adapter and model, not arbitrary OpenAI
   // compatible servers. Leave the worker's hard-window fallback in place.
   const mlx = baseURL === 'http://127.0.0.1:3081/v1'
@@ -17,7 +24,7 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
   const dispatcher = new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: INFERENCE_TIMEOUT_MS + 5_000 });
   return (input, init) => {
     const url = input instanceof URL ? input.href : input;
-    if (init?.method !== 'POST' || (url !== chat && url !== responses) || init.dispatcher) {
+    if (init?.method !== 'POST' || !endpoints.has(url) || init.dispatcher) {
       return defaultFetch(input, init);
     }
     const options = { ...init, dispatcher };
