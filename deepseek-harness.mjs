@@ -16,10 +16,11 @@ const PATCH = path.join(RUNTIME, 'ollamaforge.patch.yml');
 const SETTINGS = path.join(RUNTIME, 'connection.json');
 const LOCAL_KEY = 'OLLAMAFORGE_LOCAL_DSH_KEY';
 const WEB_LOG = path.join(RUNTIME, 'web.stdout.log');
+const WEB_PAUSED = path.join(RUNTIME, 'web.paused');
 
 export function parseHarnessArgs(args) {
   const options = { command: args[0] ?? 'connect', port: 3080 };
-  if (!['connect', 'launch', 'serve', 'test', 'stop', 'shortcut', 'repair-workspace'].includes(options.command)) throw new Error('Use connect, launch, test, stop, shortcut or repair-workspace.');
+  if (!['connect', 'launch', 'serve', 'recover', 'test', 'stop', 'shortcut', 'repair-workspace'].includes(options.command)) throw new Error('Use connect, launch, recover, test, stop, shortcut or repair-workspace.');
   for (let i = 1; i < args.length; i++) {
     const key = args[i];
     if (key === '--no-open') { options.noOpen = true; continue; }
@@ -349,7 +350,7 @@ export async function launchHarness(options) {
   if (process.platform === 'win32') {
     windowsBackground();
   } else {
-    const existing = ownedUnixProcess();
+    const existing = ownedUnixProcess({ tolerateStale: true });
     if (!existing) {
     const stdout = fs.openSync(WEB_LOG, 'a');
     const stderr = fs.openSync(path.join(RUNTIME, 'web.stderr.log'), 'a');
@@ -385,15 +386,21 @@ export async function launchHarness(options) {
   throw new Error('Harness Web UI did not become ready; inspect .runtime/deepseek-harness/web.stderr.log.');
 }
 
-function ownedUnixProcess() {
+function ownedUnixProcess({ tolerateStale = false } = {}) {
   const file = path.join(RUNTIME, 'web.pid');
   if (!fs.existsSync(file)) return null;
   const pid = Number(fs.readFileSync(file, 'utf8'));
-  if (!Number.isInteger(pid) || pid <= 1) throw new Error('Invalid Harness process receipt.');
+  if (!Number.isInteger(pid) || pid <= 1) {
+    if (tolerateStale) return null;
+    throw new Error('Invalid Harness process receipt.');
+  }
   const result = spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8' });
-  if (result.status !== 0 && !result.stdout?.trim()) return null;
-  if (!result.stdout?.includes(fileURLToPath(import.meta.url)) || !/\bserve\s*$/.test(result.stdout.trim())) throw new Error('Harness PID belongs to another process; refusing to signal it.');
-  return pid;
+  if (result.error) throw result.error;
+  const command = result.stdout?.trim();
+  if (!command) return null;
+  if (command.endsWith(fileURLToPath(import.meta.url) + ' serve')) return pid;
+  if (tolerateStale) return null;
+  throw new Error('Harness PID belongs to another process; refusing to signal it.');
 }
 
 async function prepareIdleRestart(pid) {
@@ -437,6 +444,22 @@ export async function stopHarness({ onlyIfIdle = false } = {}) {
     }
     throw new Error('Harness has not exited yet; configuration was preserved. Retry once it finishes shutting down.');
   }
+}
+
+export async function recoverHarness() {
+  if (process.platform !== 'darwin') throw new Error('Harness background recovery is for macOS.');
+  if (fs.existsSync(WEB_PAUSED) || !fs.existsSync(SETTINGS) || ownedUnixProcess({ tolerateStale: true })) return;
+  const { port } = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
+
+  // Do not start another server if something already answers on the saved port.
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(2000) });
+    await response.body?.cancel();
+    return;
+  } catch (error) {
+    if (error.cause?.code !== 'ECONNREFUSED') throw error;
+  }
+  if (!fs.existsSync(WEB_PAUSED)) await launchHarness({ port, noOpen: true });
 }
 
 export function getHarnessWebURL(port) {
@@ -498,7 +521,7 @@ export function auditControlEvents(events, id, receipts) {
     allPassed: !!(receipts.native?.passed && receipts.chrome?.passed && nativeClick && nativeType && chromeClick && !substituted && !unexpected && final?.text?.includes('NATIVE_AND_CHROME_PASS')) };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const parsed = parseHarnessArgs(process.argv.slice(2));
     const options = ['connect', 'launch', 'test'].includes(parsed.command)
@@ -512,11 +535,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const workspace = resolveProjectWorkspace(options.workspace ?? saved.workspace ?? ROOT);
       windowsScript('Repair-DeepSeekWorkspace.ps1', ['-Path', workspace, ...(options.apply ? ['-Apply'] : []), '-BackupDirectory', path.join(RUNTIME, 'recovery', 'workspace-permissions')]);
     } else if (options.command === 'serve') serveHarness();
+    else if (options.command === 'recover') await recoverHarness();
     else if (options.command === 'stop') {
+      if (process.platform === 'darwin') fs.writeFileSync(WEB_PAUSED, '', { mode: 0o600 });
       await stopHarness();
     } else {
       await connectHarness(options);
-      if (options.command === 'launch') await launchHarness(options);
+      if (options.command === 'launch') {
+        if (process.platform === 'darwin') fs.rmSync(WEB_PAUSED, { force: true });
+        await launchHarness(options);
+      }
       if (options.command === 'test') testHarness();
     }
   } catch (error) { console.error(error.message); process.exitCode = 1; }

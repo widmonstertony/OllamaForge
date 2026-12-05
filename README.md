@@ -312,6 +312,8 @@ preserved; the separate overflow-recovery attempt remains bounded. Codex's cloud
 connection settings are unchanged. The same budget applies to each Web preset's isolated
 compaction engine while preserving its tools and other customizations.
 
+On macOS, a login agent can run `node deepseek-harness.mjs recover` periodically. Recovery reopens the saved Web runtime when its process has exited and its loopback port is free. It skips a healthy runtime and does not reconfigure the model or replay interrupted tasks. `npm run stop:deepseek` pauses recovery until the next explicit launch.
+
 `deepseek-recovery.mjs` provides a conservative recovery helper: it snapshots a
 valid session log, keeps source files, verifies copied files with SHA-256 and
 refuses conflicting destination files before writing. `working_directory` changes
