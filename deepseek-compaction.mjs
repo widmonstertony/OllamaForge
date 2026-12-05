@@ -83,7 +83,7 @@ export function createGuardedEngine(Base, budget, backoff, measure) {
           return await super.summarize(input, agent, signal);
         } catch (error) {
           signal?.throwIfAborted();
-          if (!['MAX_TOKENS', 'CONTEXT_WINDOW_EXCEEDED'].includes(error.code) &&
+          if (!['MAX_TOKENS', 'CONTEXT_WINDOW_EXCEEDED', 'TIMEOUT'].includes(error.code) &&
               error.message !== 'summarization produced no text summary content') throw error;
         }
       }

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
+import { INFERENCE_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 
 export const DSH_VERSION = '0.2.1-rc.2';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
@@ -15,6 +16,7 @@ const HOME = path.join(RUNTIME, 'home');
 const PATCH = path.join(RUNTIME, 'ollamaforge.patch.yml');
 const SETTINGS = path.join(RUNTIME, 'connection.json');
 const LOCAL_KEY = 'OLLAMAFORGE_LOCAL_DSH_KEY';
+const UNDICI_VERSION = '8.11.2';
 const WEB_LOG = path.join(RUNTIME, 'web.stdout.log');
 const WEB_PAUSED = path.join(RUNTIME, 'web.paused');
 
@@ -166,7 +168,7 @@ export function buildHarnessPatch(connection) {
     { id: 'llm-pi-ai', config: { providers: { 'ollamaforge-local': {
       displayName: 'OllamaForge Local', apiKeyEnv: LOCAL_KEY, api: connection.api,
       ...(connection.baseURL === 'http://127.0.0.1:8080/v1' ? { reasoning: 'off' } : {}),
-      baseURL: connection.baseURL, streamIdleTimeoutMs: 600000,
+      baseURL: connection.baseURL, timeoutMs: INFERENCE_TIMEOUT_MS, streamIdleTimeoutMs: INFERENCE_TIMEOUT_MS,
       retryPolicy: { mode: 'normal', maxRetries: 1 },
       models: models.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
         maxTokens: Math.min(8192, Math.floor(model.contextWindow / 4)), input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
@@ -198,15 +200,16 @@ function run(program, args, options = {}) {
 }
 
 function ensureInstalled() {
-  if (DSH_PACKAGES.every(name => {
+  const dependencies = [...DSH_PACKAGES.map(name => [name, DSH_VERSION]), ['undici', UNDICI_VERSION]];
+  if (dependencies.every(([name, version]) => {
     const manifest = path.join(RUNTIME, 'node_modules', name, 'package.json');
-    return fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest)).version === DSH_VERSION;
+    return fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest)).version === version;
   }) && fs.existsSync(BIN)) return;
   fs.mkdirSync(RUNTIME, { recursive: true });
   const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.resolve(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(file => file && fs.existsSync(file));
   if (!npm) throw new Error('Cannot find npm-cli.js beside Node. Run this command through npm run connect:deepseek.');
-  run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...DSH_PACKAGES.map(name => `${name}@${DSH_VERSION}`)], { stdio: 'inherit' });
+  run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...dependencies.map(([name, version]) => `${name}@${version}`)], { stdio: 'inherit' });
 }
 
 function environment() {
@@ -219,7 +222,13 @@ function environment() {
   }
   return env;
 }
-function args(profile, extra = []) { return [BIN, profile, '--patch', PATCH, '--patch', path.join(RUNTIME, `${profile}-guard.patch.yml`), ...extra]; }
+function harnessArgs(profile, extra = []) {
+  const transportURL = new URL('./deepseek-inference-fetch.mjs', import.meta.url).href;
+  const preload = `import { installLocalInferenceFetch } from ${JSON.stringify(transportURL)};
+installLocalInferenceFetch(new URL(${JSON.stringify(pathToFileURL(SETTINGS).href)}));`;
+  return ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, BIN, profile,
+    '--patch', PATCH, '--patch', path.join(RUNTIME, `${profile}-guard.patch.yml`), ...extra];
+}
 function windowsBackground(action = []) {
   return windowsScript('Start-DeepSeekHarness.ps1', action);
 }
@@ -262,6 +271,7 @@ export async function connectHarness(options) {
   const patch = JSON.stringify(buildHarnessPatch(connection), null, 2) + '\n';
   const sourceHash = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-compaction.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-migrate-session.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
@@ -322,7 +332,7 @@ export async function connectHarness(options) {
     }
     fs.writeFileSync(path.join(RUNTIME, `${profile}-guard.patch.yml`), yaml.dump(guards, { schema, noRefs: true, lineWidth: -1 }));
   }
-  const composed = run(process.execPath, args('headless', ['--dump-config']), { env: environment(), maxBuffer: 8 * 1024 * 1024 }).stdout;
+  const composed = run(process.execPath, harnessArgs('headless', ['--dump-config']), { env: environment(), maxBuffer: 8 * 1024 * 1024 }).stdout;
   if (!composed.includes('ollamaforge-local')) throw new Error('Harness did not compose the local provider.');
   const entries = yaml.load(composed, { schema });
   if (!entries.find(row => row.id === 'compaction-basic')?.disabled ||
@@ -341,7 +351,7 @@ export function serveHarness() {
   const stdout = fs.openSync(WEB_LOG, 'w');
   const stderr = fs.openSync(path.join(RUNTIME, 'web.stderr.log'), 'w');
   let child;
-  try { child = spawn(process.execPath, args('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']), { env: environment(), stdio: ['ignore', stdout, stderr], windowsHide: true }); }
+  try { child = spawn(process.execPath, harnessArgs('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']), { env: environment(), stdio: ['ignore', stdout, stderr], windowsHide: true }); }
   finally { fs.closeSync(stdout); fs.closeSync(stderr); }
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', code => { process.exitCode = code ?? 1; });
@@ -482,7 +492,7 @@ export function testHarness() {
   const directory = fs.mkdtempSync(path.join(RUNTIME, 'live-test-'));
   const marker = `HARNESS_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   fs.writeFileSync(path.join(directory, 'read-me.txt'), `The test marker is ${marker}.\n`);
-  const result = run(process.execPath, args('headless', ['--json', 'Read read-me.txt using the file read tool. Write its exact contents into result.txt using the file write tool, preserving the source file\'s single trailing LF newline. Then reply with the test marker you read.']), {
+  const result = run(process.execPath, harnessArgs('headless', ['--json', 'Read read-me.txt using the file read tool. Write its exact contents into result.txt using the file write tool, preserving the source file\'s single trailing LF newline. Then reply with the test marker you read.']), {
     cwd: directory, env: { ...environment(), DSH_HOME: path.join(directory, '.harness-home') }, timeout: 600000, maxBuffer: 4 * 1024 * 1024,
   });
   fs.writeFileSync(path.join(directory, 'events.jsonl'), result.stdout);
@@ -501,7 +511,7 @@ export function runHarnessTask(task, cwd) {
   // Locate the isolated profile beneath the installed runtime so package
   // imports resolve there even when the task's working directory is elsewhere.
   const sessionHome = fs.mkdtempSync(path.join(RUNTIME, 'headless-'));
-  return new Promise((resolve, reject) => execFile(process.execPath, args('headless', ['--json', task]), {
+  return new Promise((resolve, reject) => execFile(process.execPath, harnessArgs('headless', ['--json', task]), {
     cwd, env: { ...environment(), DSH_HOME: sessionHome }, windowsHide: true, timeout: 600000, maxBuffer: 8 * 1024 * 1024,
   }, (error, stdout, stderr) => {
     fs.writeFileSync(path.join(cwd, 'events.jsonl'), stdout);

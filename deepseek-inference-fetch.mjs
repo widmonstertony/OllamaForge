@@ -1,0 +1,42 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+
+export const INFERENCE_TIMEOUT_MS = 600_000;
+
+export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) {
+  const baseURL = connection.baseURL.replace(/\/$/, '');
+  const chat = new URL(`${baseURL}/chat/completions`).href;
+  const responses = new URL(`${baseURL}/responses`).href;
+  // This is the OllamaForge MLX adapter and model, not arbitrary OpenAI
+  // compatible servers. Leave the worker's hard-window fallback in place.
+  const mlx = baseURL === 'http://127.0.0.1:3081/v1'
+    && connection.model === 'qwen4-35b-a3b-4bit-abliterated'
+    && Number.isInteger(connection.contextWindow) && connection.contextWindow > 0;
+  // The SDK owns cancellation and retries. The HTTP parser must not cut off
+  // cold starts or long prefills before those configured deadlines.
+  const dispatcher = new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: INFERENCE_TIMEOUT_MS + 5_000 });
+  return (input, init) => {
+    const url = input instanceof URL ? input.href : input;
+    if (init?.method !== 'POST' || (url !== chat && url !== responses) || init.dispatcher) {
+      return defaultFetch(input, init);
+    }
+    const options = { ...init, dispatcher };
+    if (mlx && url === chat && typeof options.body === 'string') {
+      // Harness already maintains the durable conversation checkpoint. At
+      // MLX's 75% default, a separate summary can re-prefill the same long
+      // history twice before the streaming response has even been opened.
+      const body = JSON.parse(options.body);
+      if (body?.model === connection.model && !Object.hasOwn(body, 'context_management')) {
+        body.context_management = [{ type: 'compaction', compact_threshold: connection.contextWindow }];
+        options.body = JSON.stringify(body);
+      }
+    }
+    return fetch(input, options);
+  };
+}
+
+export function installLocalInferenceFetch(settingsURL) {
+  const connection = JSON.parse(fs.readFileSync(settingsURL));
+  const require = createRequire(settingsURL);
+  globalThis.fetch = localInferenceFetch(connection, require('undici'), globalThis.fetch);
+}

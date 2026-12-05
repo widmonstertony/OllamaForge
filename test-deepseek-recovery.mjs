@@ -7,6 +7,41 @@ import { localCompactionPolicy, CompactionBackoff, createGuardedEngine, rewriteC
 import { preserveHarnessWork } from './deepseek-recovery.mjs';
 import { completedSessionSnapshot } from './deepseek-migrate-session.mjs';
 import { resolveProjectWorkspace } from './deepseek-harness.mjs';
+import { INFERENCE_TIMEOUT_MS, localInferenceFetch } from './deepseek-inference-fetch.mjs';
+
+const fetchCalls = [];
+class RecordedAgent {
+  constructor(options) { this.options = options; }
+}
+const nativeFetch = (...args) => fetchCalls.push(['default', ...args]);
+const transport = { Agent: RecordedAgent, fetch: (...args) => fetchCalls.push(['undici', ...args]) };
+const inferenceFetch = localInferenceFetch({ baseURL: 'http://127.0.0.1:3081/v1', model: 'other' }, transport, nativeFetch);
+const init = { method: 'POST', signal: new AbortController().signal, body: '{"stream":true}' };
+for (const route of ['chat/completions', 'responses']) {
+  inferenceFetch(new URL(`http://127.0.0.1:3081/v1/${route}`), init);
+  const [transport, , request] = fetchCalls.at(-1);
+  assert.equal(transport, 'undici');
+  assert.equal(request.signal, init.signal);
+  assert.equal(request.body, init.body);
+  assert.ok(request.dispatcher.options.headersTimeout >= INFERENCE_TIMEOUT_MS);
+  assert.ok(request.dispatcher.options.bodyTimeout >= INFERENCE_TIMEOUT_MS);
+}
+for (const url of ['http://127.0.0.1:3080/v1/chat/completions', 'https://api.openai.com/v1/chat/completions', 'http://127.0.0.1:3081/health']) {
+  inferenceFetch(url, init);
+  assert.deepEqual(fetchCalls.at(-1), ['default', url, init]);
+}
+const mlx = { baseURL: 'http://127.0.0.1:3081/v1', model: 'qwen4-35b-a3b-4bit-abliterated', contextWindow: 131072 };
+const mlxFetch = localInferenceFetch(mlx, transport, nativeFetch);
+const mlxURL = `${mlx.baseURL}/chat/completions`;
+const mlxBody = { model: mlx.model, stream: true, messages: [{ role: 'user', content: 'fixture' }] };
+mlxFetch(mlxURL, { ...init, body: JSON.stringify(mlxBody) });
+assert.deepEqual(JSON.parse(fetchCalls.at(-1)[2].body), {
+  ...mlxBody, context_management: [{ type: 'compaction', compact_threshold: 131072 }],
+});
+const explicit = JSON.stringify({ ...mlxBody, context_management: [] });
+mlxFetch(mlxURL, { ...init, body: explicit });
+assert.equal(fetchCalls.at(-1)[2].body, explicit);
+console.log('PASS: only local model requests use the matching Undici transport and extended deadlines.');
 
 for (const window of [8192, 32768, 65536, 131072]) {
   const policy = localCompactionPolicy(window), output = Math.min(8192, window / 4);
@@ -69,7 +104,8 @@ class TruncatedSummary {
 }
 const Summarizer = createGuardedEngine(TruncatedSummary, async () => ({ tokens, window: 131072, output: 8192 }));
 const summarizer = new Summarizer();
-for (const size of [112000, 126000]) {
+for (const [size, code] of [[112000, 'MAX_TOKENS'], [126000, 'MAX_TOKENS'], [112000, 'TIMEOUT']]) {
+  failure.code = code;
   tokens = size;
   const checkpoint = await summarizer.summarize(input, owner);
   assert.match(checkpoint.summary[0].text, /Keep the existing project/);
@@ -78,7 +114,7 @@ for (const size of [112000, 126000]) {
   assert.doesNotMatch(checkpoint.summary[0].text, /hidden reasoning|image bytes/);
   assert.equal(checkpoint.llmStreamCall, undefined);
 }
-assert.equal(summaryCalls, 1, 'At the hard limit no second summary request is made.');
+assert.equal(summaryCalls, 2, 'At the hard limit no model request is made, and transport timeouts fall back to a checkpoint.');
 await assert.rejects(() => summarizer.summarize(input, owner, AbortSignal.abort()), { name: 'AbortError' });
 tokens = 112000;
 failure = new Error('connection refused');
@@ -139,4 +175,16 @@ assert.equal((await pre(shell, allow)).kind, 'allow');
 await execute(shell, priorOutput);
 await execute(shell, async () => ({ content: [{ type: 'text', text: 'new output' }] }));
 assert.equal((await pre(shell, allow)).kind, 'allow');
-console.log('PASS: repeated identical inline scripts are bounded; new instructions and changing results allow progress.');
+const grep = { ...shell, agent: {}, arguments: { command: 'grep -n "class CatalogModel\\|func catalog\\|func options" TonTonTV/App/APIClient.swift | head -20' } };
+const sed = { ...grep, arguments: { command: "sed -n '1,120p' TonTonTV/App/APIClient.swift" } };
+for (const probe of [grep, sed, grep, sed]) {
+  assert.equal((await pre(probe, allow)).kind, 'allow');
+  await execute(probe, priorOutput);
+}
+assert.equal((await pre(grep, allow)).kind, 'deny');
+assert.equal((await pre(sed, allow)).kind, 'deny');
+assert.equal((await step({ agent: grep.agent, step: 5, messages: [] }, allow)).kind, 'reject');
+const edit = { ...grep, arguments: { command: "sed -i '' 's/old/new/' TonTonTV/App/APIClient.swift" } };
+assert.equal((await pre(edit, allow)).kind, 'allow');
+assert.equal((await pre(grep, allow)).kind, 'allow');
+console.log('PASS: identical scripts and alternating unchanged file reads are bounded; new instructions, writes and changing results allow progress.');

@@ -39,6 +39,7 @@
 !test-desktop-smoke.mjs
 !DESKTOP-CONTROL.md
 !deepseek-harness.mjs
+!deepseek-inference-fetch.mjs
 !deepseek-repeat-guard.mjs
 !deepseek-local-tools.mjs
 !deepseek-restart-guard.mjs
