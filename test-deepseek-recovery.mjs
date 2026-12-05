@@ -112,3 +112,31 @@ try {
   fs.rmSync(root, { recursive: true, force: true });
 }
 console.log('PASS: 128K compaction budget; 30 no-progress retries suppressed; hard limit and overflow preserved; session/files copied with conflict refusal and Unicode paths.');
+
+const { apply: applyRepeatGuard } = await import('./deepseek-repeat-guard.mjs');
+const hooks = new Map();
+applyRepeatGuard({ on: (event, fn) => hooks.set(event, fn), provide: () => {} });
+const pre = hooks.get('tools/pre-execute');
+const execute = hooks.get('tools/execute');
+const step = hooks.get('agent/pre-step');
+const shell = {
+  agent: {}, name: 'bash', signal: new AbortController().signal,
+  arguments: { command: '# a long inline fixture\n' + 'echo fixture\n'.repeat(50), description: 'first attempt' },
+};
+const allow = async () => ({ kind: 'allow' });
+const priorOutput = async () => ({ isError: false, content: [{ type: 'text', text: 'same output' }] });
+await execute(shell, priorOutput);
+shell.arguments.description = 'different label, same command';
+assert.equal((await pre(shell, allow)).kind, 'allow');
+await execute(shell, priorOutput);
+assert.equal((await pre(shell, allow)).kind, 'deny');
+assert.equal((await pre(shell, allow)).kind, 'deny');
+assert.equal((await step({ agent: shell.agent, step: 4, messages: [] }, allow)).kind, 'reject');
+assert.equal((await step({
+  agent: shell.agent, step: 4, messages: [{ source: { kind: 'user' } }],
+}, allow)).kind, 'allow');
+assert.equal((await pre(shell, allow)).kind, 'allow');
+await execute(shell, priorOutput);
+await execute(shell, async () => ({ content: [{ type: 'text', text: 'new output' }] }));
+assert.equal((await pre(shell, allow)).kind, 'allow');
+console.log('PASS: repeated identical inline scripts are bounded; new instructions and changing results allow progress.');

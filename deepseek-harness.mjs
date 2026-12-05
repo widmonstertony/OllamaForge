@@ -266,7 +266,8 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-migrate-session.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs'))).digest('hex');
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
   const settings = JSON.stringify({ ...connection, port: options.port, workspace, sourceHash }, null, 2) + '\n';
   if ((fs.existsSync(PATCH) && fs.readFileSync(PATCH, 'utf8') !== patch) ||
       (fs.existsSync(SETTINGS) && fs.readFileSync(SETTINGS, 'utf8') !== settings)) await stopHarness({ onlyIfIdle: true });
@@ -298,7 +299,8 @@ export async function connectHarness(options) {
   if (!presets.some(row => row.config?.id === 'standard')) throw new Error('Cannot locate the standard Web preset; refusing incomplete context tuning.');
   for (const [profile, id, dependency] of [['headless', 'headless-runner', 'headlessStartup'], ['web', 'web-runtime', 'webStartup']]) {
     const guards = [
-      { id, inject: [dependency, 'ollamaforgeNativeReady'] },
+      { id, inject: [dependency, 'ollamaforgeNativeReady', 'ollamaforgeRepeatGuardReady'] },
+      { insert: [{ id: 'ollamaforge-repeat-guard', name: pathToFileURL(path.join(ROOT, 'deepseek-repeat-guard.mjs')).href }] },
     ];
     if (profile === 'headless') {
       // The patch loader treats "name" as a match condition, not a rename.
