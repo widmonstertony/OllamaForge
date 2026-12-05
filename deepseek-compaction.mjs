@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-bounded-compaction';
 export const inject = ['llm', 'tokenMeter', 'sessions'];
@@ -96,10 +97,28 @@ export class CompactionBackoff {
 
 export function createGuardedEngine(Base, budget, backoff, measure) {
   return class GuardedCompaction extends Base {
+    localMaintenance = new WeakSet();
+
+    async compactNow(agent, signal, sourceCommandId) {
+      const route = agent.session.requestHeader()?.config ?? agent.options;
+      if (route?.provider !== ALTERNATE_LOCAL_PROVIDER || route.model !== MLX_KV4_MODEL || this.localMaintenance.has(agent.session)) {
+        return super.compactNow(agent, signal, sourceCommandId);
+      }
+      // A manual checkpoint is useful even when the cold worker would take
+      // several minutes just to reread the old prefix for its own summary.
+      this.localMaintenance.add(agent.session);
+      try {
+        return await super.compactNow(agent, signal, sourceCommandId);
+      } finally {
+        this.localMaintenance.delete(agent.session);
+      }
+    }
+
     async summarize(input, agent, signal) {
       const route = agent.session.requestHeader()?.config ?? agent.options;
       if (!localProvider(route.provider)) return super.summarize(input, agent, signal);
       signal?.throwIfAborted();
+      if (this.localMaintenance.has(agent.session)) return preserveUserRequest(localCheckpoint(input.messages, route), input.messages);
       const { tokens, window, output } = await budget(agent, signal);
       if (!nearCapacity(tokens, window, output)) {
         try {

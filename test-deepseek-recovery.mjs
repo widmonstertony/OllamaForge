@@ -148,6 +148,17 @@ assert.deepEqual(second.summary, first.summary);
 const newer = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'New verification criteria' }] };
 assert.match((await retaining.summarize({ messages: [previousCheckpoint, newer] }, owner)).summary.at(-1).text, /New verification criteria$/);
 
+class ManualSummary extends OmittingSummary {
+  compactNow(agent, signal) { return this.summarize(input, agent, signal); }
+}
+const alternateOwner = { options: { provider: 'ollamaforge-local-alt', model: MLX_KV4_MODEL }, session: { requestHeader: () => undefined } };
+const CheckpointSummary = createGuardedEngine(ManualSummary, async () => ({ tokens: 90000, window: 131072, output: 8192 }));
+const checkpointSummary = new CheckpointSummary();
+const manualResult = await checkpointSummary.compactNow(alternateOwner, new AbortController().signal);
+assert.match(manualResult.summary.at(-1).text, /Keep the existing project$/);
+assert.equal(manualResult.llmStreamCall, undefined);
+assert.equal((await checkpointSummary.summarize(input, alternateOwner)).llmStreamCall, true);
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'of-recovery-'));
 try {
   const source = path.join(root, '旧项目'), target = path.join(root, 'new project');
