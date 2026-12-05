@@ -196,4 +196,15 @@ for (let i = 0; i < 2; i++) {
   await execute(inline, priorOutput);
 }
 assert.equal((await pre(inline, allow)).kind, 'deny');
+const nativeRead = { ...shell, name: 'read', agent: {}, arguments: { file_path: '/fixture/A.swift' } };
+const secondRead = { ...nativeRead, arguments: { file_path: '/fixture/B.swift' } };
+const post = hooks.get('tools/post-execute');
+const accepted = () => ({ kind: 'accept' });
+const file = (exec, text = 'fixture') => ({ isError: false, value: { path: exec.arguments.file_path, text } });
+assert.deepEqual(await post(nativeRead, file(nativeRead), accepted), accepted());
+assert.deepEqual(await post(secondRead, file(secondRead), accepted), accepted());
+assert.match((await post(nativeRead, file(nativeRead), accepted)).content[0].text, /内容完全一致/);
+assert.deepEqual(await post(nativeRead, file(nativeRead, 'changed'), accepted), accepted());
+await step({ agent: nativeRead.agent, step: 1, messages: [] }, allow);
+assert.deepEqual(await post(nativeRead, file(nativeRead), accepted), accepted());
 console.log('PASS: short probes and repeated reads are bounded; missing paths receive immediate lookup guidance.');

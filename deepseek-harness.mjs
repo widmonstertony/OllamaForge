@@ -312,7 +312,7 @@ export async function connectHarness(options) {
       { id, inject: [dependency, 'ollamaforgeNativeReady', 'ollamaforgeRepeatGuardReady'] },
       { insert: [
         { id: 'ollamaforge-repeat-guide', name: '@deepseek-ai/dsh-repeat-tool-reminder',
-          config: { include: ['bash'], thresholds: [2, 3] } },
+          config: { include: ['bash', 'read'], thresholds: [2, 3] } },
         { id: 'ollamaforge-repeat-guard', name: pathToFileURL(path.join(ROOT, 'deepseek-repeat-guard.mjs')).href },
       ] },
     ];

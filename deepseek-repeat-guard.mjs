@@ -21,8 +21,12 @@ function shellProbe(exec) {
 
 export function apply(ctx) {
   const recent = new WeakMap();
+  const fileReads = new WeakMap();
   ctx.on('agent/pre-step', ({ agent, messages, step }, next) => {
-    if (step === 1 || messages.some(message => message.source?.kind === 'user')) recent.delete(agent);
+    if (step === 1 || messages.some(message => message.source?.kind === 'user')) {
+      recent.delete(agent);
+      fileReads.delete(agent);
+    }
     if ((recent.get(agent)?.denials ?? 0) >= 2) return { kind: 'reject' };
     return next();
   });
@@ -63,6 +67,23 @@ export function apply(ctx) {
     history.denials = 0;
     recent.set(exec.agent, history);
     return response;
+  });
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next();
+    if (exec.name !== 'read' || !exec.agent || exec.parent || exec.signal.aborted
+      || result.isError || decision.kind !== 'accept' || 'value' in decision || decision.content) return decision;
+    // Evaluate the actual read first so changes made by any tool are visible.
+    // An identical result is already in the conversation, even across batches.
+    const key = fingerprint(result.value);
+    const reads = fileReads.get(exec.agent) ?? new Set();
+    if (reads.has(key)) return { ...decision, content: [{
+      type: 'text',
+      text: '这次读取与本轮先前的内容完全一致。请复用会话里已有的文件内容，继续下一项操作。',
+    }] };
+    reads.add(key);
+    if (reads.size > 32) reads.delete(reads.values().next().value);
+    fileReads.set(exec.agent, reads);
+    return decision;
   });
   ctx.provide('ollamaforgeRepeatGuardReady', {});
 }
