@@ -67,6 +67,10 @@
 !Repair-DeepSeekWorkspace.ps1
 !test-deepseek-recovery.mjs
 !deepseek-native-provider.mjs
+!deepseek-progress/
+!deepseek-progress/package.json
+!deepseek-progress/index.mjs
+!deepseek-progress/client.js
 !test-deepseek-harness.mjs
 !test-deepseek-controls.mjs
 !Start-DeepSeekHarness.ps1

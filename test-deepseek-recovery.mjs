@@ -2,12 +2,46 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { zstdCompressSync } from 'node:zlib';
 import { localCompactionPolicy, CompactionBackoff, createGuardedEngine, rewriteCompactionTree } from './deepseek-compaction.mjs';
 import { preserveHarnessWork } from './deepseek-recovery.mjs';
 import { completedSessionSnapshot } from './deepseek-migrate-session.mjs';
 import { resolveProjectWorkspace } from './deepseek-harness.mjs';
 import { INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, localInferenceFetch } from './deepseek-inference-fetch.mjs';
+
+let progress;
+runInNewContext(fs.readFileSync(new URL('./deepseek-progress/client.js', import.meta.url), 'utf8'), {
+  window: { __ModuleLoader__: { load(bundle) { progress = bundle.factory(() => ({})); } } },
+});
+const makeEntry = (type, data, time) => ({ event: { type, data, time } });
+const at = 100_000;
+const turn = 19;
+const buildFailure = 'PhoneT66y.swift:145:108: error: cannot find CinemaTheme in scope\n** BUILD FAILED **';
+const events = [
+  makeEntry('turn/start', { turn }, at),
+  makeEntry('step/start', { turn, step: 243 }, at + 1000),
+  makeEntry('tool/call', { turn, callId: 'build', name: 'bash', arguments: JSON.stringify({ command: 'xcodebuild -destination generic/platform=iOS' }) }, at + 2000),
+  makeEntry('tool/result', { turn, message: { toolCallId: 'build', isError: false, content: [{ type: 'text', text: buildFailure }] } }, at + 3000),
+  makeEntry('tool/call', { turn, callId: 'edit', name: 'edit', arguments: JSON.stringify({ file_path: '/private/project/BadNewsView.swift' }) }, at + 4000),
+  makeEntry('tool/result', { turn, message: { toolCallId: 'edit', isError: false, content: [] } }, at + 5000),
+  makeEntry('tool/result', { turn, message: { toolCallId: 'build', isError: false, content: [] } }, at + 6000),
+  makeEntry('step/start', { turn, step: 245 }, at + 7000),
+];
+const progressView = (items, running = true, now = at + 110_000) => progress.progressLines(progress.summarizeProgress(items), running, now).join('\n');
+const staleView = progressView(events);
+assert.match(staleView, /等待模型输出.*第 245 步/);
+assert.match(staleView, /没收到新的进度/);
+assert.match(staleView, /编辑文件 · BadNewsView\.swift/);
+assert.match(staleView, /iPhone 编译失败 · cannot find CinemaTheme in scope/);
+assert.match(staleView, /已完成 2 次工具调用/);
+assert.doesNotMatch(staleView, /\/private\/project/);
+assert.match(progressView([...events, makeEntry('assistant/live-chunk', {turn, step: 245}, at + 109_000)]), /正在接收模型输出/);
+assert.match(progressView([...events, makeEntry('compaction/start', {turn}, at + 109_000)]), /正在整理对话上下文/);
+assert.match(progressView([...events, makeEntry('turn/end', {turn, reason:{kind:'error', error:{message:'Request timed out'}}}, at + 109_000)], false), /本轮失败\nRequest timed out/);
+assert.match(progressView([...events, makeEntry('turn/end', {turn, reason:{kind:'completed'}}, at + 109_000)], false), /本轮尚无文字结论/);
+assert.doesNotMatch(progressView([...events, makeEntry('turn/start', {turn:20}, at + 109_000)]), /编译失败|BadNewsView/);
+console.log('PASS: Harness progress distinguishes a quiet model step from editing, compiling, failed builds, and a finished turn without a reply.');
 
 const fetchCalls = [];
 class RecordedAgent {

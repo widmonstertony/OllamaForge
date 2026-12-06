@@ -307,6 +307,9 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'package.json')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'index.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'client.js')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
   const settings = JSON.stringify({ ...connection, port: options.port, workspace, sourceHash }, null, 2) + '\n';
   if ((fs.existsSync(PATCH) && fs.readFileSync(PATCH, 'utf8') !== patch) ||
@@ -357,6 +360,7 @@ export async function connectHarness(options) {
     if (profile === 'web') {
       guards[0].inject.push('ollamaforgeRestartGuardReady');
       guards.push({ insert: [{ id: 'ollamaforge-restart-guard', name: pathToFileURL(path.join(ROOT, 'deepseek-restart-guard.mjs')).href }] });
+      guards.push({ insert: [{ id: 'ollamaforge-progress', name: pathToFileURL(path.join(ROOT, 'deepseek-progress', 'index.mjs')).href }] });
     }
     if (profile === 'web') guards.push({ insert: [{ id: 'ollamaforge-workspace', name: pathToFileURL(path.join(ROOT, 'deepseek-workspace.mjs')).href, config: { directory: workspace } }] }, ...presets);
     const migration = path.join(RUNTIME, 'migration-request.json');
