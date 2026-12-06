@@ -1,7 +1,7 @@
 window.__ModuleLoader__.load({
   id: 'ollamaforge-harness-progress',
   factory(require) {
-    const { createElement, useEffect, useState, useSyncExternalStore } = require('react');
+    const { createElement, useEffect, useState } = require('react');
     const STALE_MS = 90_000;
     const STATUS = {
       starting: '准备处理当前请求', waiting: '等待模型输出', generating: '正在接收模型输出',
@@ -156,21 +156,20 @@ window.__ModuleLoader__.load({
       return lines;
     }
 
-    function ProgressDock({ feed, session }) {
-      const running = useSyncExternalStore(session.subscribe.bind(session), () => session.getSnapshot().running);
+    function ProgressDock({ progressFeed, session: { running } }) {
       const [state, setState] = useState(null);
       const [now, setNow] = useState(Date.now);
       useEffect(() => {
         let timer;
         const refresh = () => {
           timer = undefined;
-          setState(summarizeProgress(feed.getSnapshot().entries));
+          setState(summarizeProgress(progressFeed.getSnapshot().entries));
           setNow(Date.now());
         };
-        const unsubscribe = feed.subscribe(() => { timer ??= setTimeout(refresh, 700); });
+        const unsubscribe = progressFeed.subscribe(() => { timer ??= setTimeout(refresh, 700); });
         refresh();
         return () => { clearTimeout(timer); unsubscribe(); };
-      }, [feed]);
+      }, [progressFeed]);
       useEffect(() => {
         if (!running) return;
         const interval = setInterval(() => setNow(Date.now()), 5000);
@@ -189,8 +188,7 @@ window.__ModuleLoader__.load({
       const slot = 'conversation.input.dock';
       ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, id: 'ollamaforge-progress', order: -10,
         inject(sessionId) {
-          const binding = ctx.sessions.binding(sessionId);
-          return { feed: binding.eventSource, session: binding.session };
+          return { progressFeed: ctx.sessions.binding(sessionId).eventSource };
         },
       }, ProgressDock));
     }

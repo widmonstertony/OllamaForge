@@ -14,6 +14,19 @@ let progress;
 runInNewContext(fs.readFileSync(new URL('./deepseek-progress/client.js', import.meta.url), 'utf8'), {
   window: { __ModuleLoader__: { load(bundle) { progress = bundle.factory(() => ({})); } } },
 });
+const progressEventSource = {};
+const composerSession = { running: true };
+progress.apply({
+  sessions: { binding: () => ({ eventSource: progressEventSource, session: {} }) },
+  slots: {
+    inject: (_slot, register) => register(),
+    register(entry) {
+      const injected = entry.inject('session-progress-test');
+      assert.equal(injected.progressFeed, progressEventSource);
+      assert.equal({ session: composerSession, ...injected }.session, composerSession);
+    },
+  },
+});
 const makeEntry = (type, data, time) => ({ event: { type, data, time } });
 const at = 100_000;
 const turn = 19;
