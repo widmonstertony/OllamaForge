@@ -77,8 +77,12 @@ export function validateLocalURL(value) {
   return url.href.replace(/\/$/, '');
 }
 
+function isCompact(baseURL, model) {
+  return baseURL === 'http://127.0.0.1:8084/v1' && model === 'qwen4-35b-a3b-compact';
+}
+
 function preferredAPI(baseURL, model) {
-  return baseURL === 'http://127.0.0.1:8080/v1' && model === 'qwen3.8-flash-next-iq3_s'
+  return isCompact(baseURL, model) || (baseURL === 'http://127.0.0.1:8080/v1' && model === 'qwen3.8-flash-next-iq3_s')
     ? 'openai-completions' : 'openai-responses';
 }
 
@@ -124,8 +128,8 @@ export async function discoverConnection(options, read = json) {
     // Ordinary reconnects resolve to an explicit saved endpoint. Revalidate the
     // Strata capability rather than silently dropping screenshot support.
     let images, standby = false;
-    if (baseURL === 'http://127.0.0.1:8080/v1') {
-      const health = await read('http://127.0.0.1:8080/health');
+    if (baseURL === 'http://127.0.0.1:8080/v1' || isCompact(baseURL, options.model)) {
+      const health = await read(new URL('/health', baseURL).href);
       if (health.service !== 'strata' || health.model !== options.model || !(Number(options.context) <= Number(health.max_context))) throw new Error('Saved Strata model or context no longer matches its health response.');
       images = health.images === true;
       standby = health.loaded === false;
@@ -168,7 +172,9 @@ export function buildHarnessPatch(connection) {
   const models = [connection, ...(connection.additionalModels ?? [])];
   const controls = connection.toolProfile === 'local-controls' ? [{ id: 'ollamaforge-local-controls', name: pathToFileURL(path.join(ROOT, 'deepseek-local-tools.mjs')).href }] : [];
   const nativeBrowser = connection.browserMode === 'native';
-  const strataTools = connection.baseURL === 'http://127.0.0.1:8080/v1' && connection.model === 'qwen3.8-flash-next-iq3_s' && !controls.length;
+  const compact = isCompact(connection.baseURL, connection.model);
+  const strata = compact || connection.baseURL === 'http://127.0.0.1:8080/v1';
+  const strataTools = (compact || (strata && connection.model === 'qwen3.8-flash-next-iq3_s')) && !controls.length;
   return [
     { id: 'llm-pi-ai', config: { providers: { 'ollamaforge-local': {
       displayName: 'OllamaForge Local', apiKeyEnv: LOCAL_KEY, api: connection.api,
@@ -176,15 +182,15 @@ export function buildHarnessPatch(connection) {
         ? { compat: { thinkingFormat: 'chat-template', chatTemplateKwargs: {
           enable_thinking: { $var: 'thinking.enabled' }, preserve_thinking: false,
         } } } : {}),
-      ...(connection.baseURL === 'http://127.0.0.1:8080/v1' ? { reasoning: 'off' } : {}),
+      ...(strata ? { reasoning: 'off' } : {}),
       baseURL: connection.baseURL, streamIdleTimeoutMs: 600000,
       retryPolicy: { mode: 'normal', maxRetries: 1 },
       models: models.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
         maxTokens: Math.min(8192, Math.floor(model.contextWindow / 4)), input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
-        reasoningEfforts: connection.baseURL === 'http://127.0.0.1:8080/v1' ? { off: 'none', high: 'high' } : false })),
+        reasoningEfforts: strata ? { off: 'none', high: 'high' } : false })),
     } } } },
     { id: 'agent-default-model', config: { provider: 'ollamaforge-local', model: connection.model,
-      ...(connection.baseURL === 'http://127.0.0.1:8080/v1' ? { reasoningEffort: 'off' } : {}) } },
+      ...(strata ? { reasoningEffort: 'off' } : {}) } },
     { insert: [
       ...controls,
       ...(strataTools ? [{ id: 'ollamaforge-strata-tools', name: pathToFileURL(path.join(ROOT, 'deepseek-strata-tools.mjs')).href }] : []),

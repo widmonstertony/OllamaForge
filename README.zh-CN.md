@@ -180,6 +180,8 @@ OpenClaw 和 DeepSeek Harness，它们独立于原生云端模型目录。
 
 在上述笔记本上，三道中文题各生成 256 个 token，128K 档实测普通解码 109–112 token/s，新版 MTP 为 76–83 token/s。一次 21,545-token 的合成长输入耗时约 7 秒出首字，续聊复用 21,800 个 token 后首字约 0.11 秒。256K 档通过了 259,632-token 的单次检索测试，首次读取耗时 93 秒。
 
+要把**现有 DeepSeek + Strata 桌面图标**切到上述 128K 服务，在同一仓库运行一次 `.\Connect-DeepSeekQwen4.ps1`。它沿用 Harness 的工作区、会话库和本地工具。以后登录 Windows 后直接点原图标；如果 8084 尚未启动，图标会在后台启动它。文字模型通过 Windows 辅助功能树操作桌面，通过 Chrome DevTools 操作网页。
+
 ## Windows Strata IQ3_S 128K
 
 ### 一键部署 SC117 Abliterated

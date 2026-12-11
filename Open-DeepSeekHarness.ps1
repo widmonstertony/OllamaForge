@@ -6,7 +6,9 @@ try {
     $settingsFile = Join-Path $PSScriptRoot '.runtime\deepseek-harness\connection.json'
     if (Test-Path -LiteralPath $settingsFile) {
         $saved = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
-        if ($saved.baseURL -eq 'http://127.0.0.1:8080/v1') {
+        if ($saved.baseURL -eq 'http://127.0.0.1:8084/v1' -and $saved.model -eq 'qwen4-35b-a3b-compact') {
+            & (Join-Path $PSScriptRoot 'Connect-DeepSeekQwen4.ps1') -EnsureServiceOnly
+        } elseif ($saved.baseURL -eq 'http://127.0.0.1:8080/v1') {
             $health = $null
             try { $health = Invoke-RestMethod 'http://127.0.0.1:8080/health' -TimeoutSec 3 } catch { }
             if (-not $health) { & (Join-Path $PSScriptRoot 'Start-StrataBackground.ps1') -Once }

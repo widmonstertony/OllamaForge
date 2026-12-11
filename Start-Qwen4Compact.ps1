@@ -1,7 +1,7 @@
 # Standalone local chat endpoint for the Windows CUDA 13 build.
 [CmdletBinding()]
 param(
-    [string]$DataDirectory = (Join-Path $PSScriptRoot '.runtime/qwen4-compact'),
+    [string]$DataDirectory,
     [ValidateSet(131072,262144)][int]$Context = 131072,
     [ValidateRange(1,65535)][int]$Port = 8084,
     [ValidateRange(0,31)][int]$GpuIndex = 0,
@@ -9,6 +9,7 @@ param(
     [switch]$Lazy
 )
 $ErrorActionPreference = 'Stop'
+if (-not $DataDirectory) { $DataDirectory = Join-Path $PSScriptRoot '.runtime/qwen4-compact' }
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)
 $files = Join-Path $root 'files'
 $py = Join-Path $root 'control/python/python.exe'

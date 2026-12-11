@@ -102,6 +102,16 @@ assert.deepEqual(buildHarnessPatch(detected)[0].config.providers['ollamaforge-lo
   { enable_thinking: { $var: 'thinking.enabled' }, preserve_thinking: false });
 assert.equal(buildHarnessPatch({ ...detected, api: 'openai-responses' })[0].config.providers['ollamaforge-local'].compat, undefined);
 const fast = buildHarnessPatch(iq3);
+const compactModel = 'qwen4-35b-a3b-compact';
+const compact = await discoverConnection({ 'base-url': 'http://127.0.0.1:8084/v1', model: compactModel, context: 131072 },
+  async url => url.endsWith('/models') ? { data: [] } : {
+    service: 'strata', model: compactModel, max_context: 131072, images: false, loaded: false,
+  });
+assert.equal(compact.api, 'openai-completions');
+assert.equal(compact.images, false);
+const compactPatch = buildHarnessPatch(compact);
+assert.equal(compactPatch[1].config.reasoningEffort, 'off');
+assert.ok(compactPatch[2].insert.some(row => row.id === 'ollamaforge-strata-tools'));
 assert.ok(fast[2].insert.some(row => row.id === 'ollamaforge-strata-tools'));
 assert.ok(fast.some(row => row.id === 'session-title-llm' && row.disabled));
 assert.ok(!buildHarnessPatch({ ...iq3, toolProfile: 'local-controls' })[2].insert.some(row => row.id === 'ollamaforge-strata-tools'));

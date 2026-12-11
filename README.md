@@ -202,6 +202,8 @@ Open <http://127.0.0.1:8084/> or connect an OpenAI-compatible client to `http://
 
 On the tested laptop, three Chinese prompts with 256 generated tokens each reached 109–112 output tokens/s with plain decoding and 76–83 with MTP at 128K. A 21,545-token synthetic conversation took 7 seconds to first text, then 0.11 seconds on follow-up with 21,800 cached tokens. At 256K, one 259,632-token retrieval test returned the correct identifier after 93 seconds of initial prompt processing.
 
+To connect the existing **DeepSeek + Strata** desktop shortcut to this 128K endpoint, run `.\Connect-DeepSeekQwen4.ps1` once from the installed checkout. Harness reuses its workspace, session store and local tools. The same shortcut starts the model service in the background on demand after Windows sign-in. Desktop controls use the Windows accessibility tree and browser controls use Chrome DevTools.
+
 ## Strata IQ3_S 128K on Windows
 
 ### One-command SC117 Abliterated deployment

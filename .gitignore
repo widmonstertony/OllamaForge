@@ -79,6 +79,7 @@
 !Setup-Strata.ps1
 !Strata-Abliterated.ps1
 !Start-Qwen4Compact.ps1
+!Connect-DeepSeekQwen4.ps1
 !strata-abliterated.mjs
 !test-strata-abliterated.mjs
 !Strata-WindowsRuntime.ps1
