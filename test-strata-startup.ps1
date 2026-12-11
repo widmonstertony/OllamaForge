@@ -7,6 +7,32 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('of-runtime-' + [guid]::NewGui
 $physical = Join-Path $testRoot 'Local\Strata\runtime'
 New-Item -ItemType Directory -Path $physical -Force | Out-Null
 try {
+    $gpus = @(
+        [pscustomobject]@{Index=2;Name='NVIDIA GeForce RTX 4090 Laptop GPU';MemoryMiB=16376;Uuid='GPU-laptop'},
+        [pscustomobject]@{Index=0;Name='NVIDIA GeForce RTX 4060 Laptop GPU';MemoryMiB=8192;Uuid='GPU-low'},
+        [pscustomobject]@{Index=1;Name='NVIDIA GeForce RTX 5070 Ti';MemoryMiB=16303;Uuid='GPU-desktop'}
+    )
+    $laptop = Get-Qwen4CompactHardwareProfile -Gpus $gpus -RamGiB 64
+    $desktop = Get-Qwen4CompactHardwareProfile -Gpus $gpus -RamGiB 64 -GpuIndex 1
+    $limitedRam = Get-Qwen4CompactHardwareProfile -Gpus $gpus -RamGiB 32
+    if ($laptop.Gpu.Uuid -ne 'GPU-laptop' -or (Get-Qwen4CompactPrefill 131072 $testRoot $laptop) -ne '1024') {
+        throw 'The matching 64 GB laptop must select its own GPU and the tested 1024 prefill chunk.'
+    }
+    if ($desktop.Gpu.Uuid -ne 'GPU-desktop' -or (Get-Qwen4CompactPrefill 131072 $testRoot $desktop) -or
+        (Get-Qwen4CompactPrefill 131072 $testRoot $limitedRam) -or (Get-Qwen4CompactPrefill 262144 $testRoot $laptop)) {
+        throw 'Other hardware and 256K must use engine defaults.'
+    }
+    $override = Join-Path $testRoot 'prefill-chunk-128k.txt'
+    [IO.File]::WriteAllText($override,'512')
+    if ((Get-Qwen4CompactPrefill 131072 $testRoot $laptop) -ne '512') { throw 'The saved override must win.' }
+    [IO.File]::WriteAllText($override,'')
+    if ((Get-Qwen4CompactPrefill 131072 $testRoot $laptop 3>$null) -ne '1024') {
+        throw 'An empty override must fall back to the hardware profile.'
+    }
+    $rejected = $false
+    try { $null = Get-Qwen4CompactHardwareProfile -Gpus $gpus -RamGiB 64 -GpuIndex 0 } catch { $rejected = $true }
+    if (-not $rejected) { throw 'An explicitly selected undersized GPU must be rejected.' }
+    Write-Host 'PASS: Compact GPU selection, 128K tuning, fallback and saved override.'
     $hostFixture = Join-Path $testRoot ('Host with spaces '+[char]0x7528+[char]0x6237)
     New-Item -ItemType Directory -Path $hostFixture | Out-Null
     $probeSource = 'using System; using System.Runtime.InteropServices; public static class ConsoleProbe { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); }'

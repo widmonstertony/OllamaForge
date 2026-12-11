@@ -4,11 +4,16 @@ param(
     [string]$DataDirectory,
     [ValidateSet(131072,262144)][int]$Context = 131072,
     [ValidateRange(1,65535)][int]$Port = 8084,
-    [ValidateRange(0,31)][int]$GpuIndex = 0,
+    [ValidateRange(0,31)][Nullable[int]]$GpuIndex,
     [switch]$Install,
+    [switch]$InstallOnly,
     [switch]$Lazy
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Strata-WindowsRuntime.ps1')
+if ($env:PROCESSOR_ARCHITECTURE -notin @('AMD64','x64')) { throw 'This CUDA preset requires Windows x64.' }
+$ramGiB = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB
+$hardware = Get-Qwen4CompactHardwareProfile -Gpus @(Read-OllamaForgeNvidiaGpus) -RamGiB $ramGiB -GpuIndex $GpuIndex
 if (-not $DataDirectory) { $DataDirectory = Join-Path $PSScriptRoot '.runtime/qwen4-compact' }
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)
 $files = Join-Path $root 'files'
@@ -21,16 +26,26 @@ $revision = '2ca7518bd9ed7999fc50737d86be3722130be6fd'
 $hf = "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-Strata/resolve/$revision"
 $release = 'https://github.com/Niko1221/Strata/releases/download/v0.2.29'
 
+function Confirm-ArtifactDigest([string]$Path,[string]$Digest) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $inputFile = [IO.File]::OpenRead($Path)
+        try { $actual = [BitConverter]::ToString($sha.ComputeHash($inputFile)).Replace('-','') }
+        finally { $inputFile.Dispose() }
+    } finally { $sha.Dispose() }
+    if ($actual -ne $Digest) { throw "Unexpected SHA-256 for $Path" }
+}
+
 function Receive-Artifact([string]$Uri,[string]$Path,[string]$Digest) {
     if (Test-Path -LiteralPath $Path) {
-        if ((Get-FileHash -LiteralPath $Path).Hash -ne $Digest) { throw "Unexpected SHA-256 for $Path" }
+        Confirm-ArtifactDigest $Path $Digest
         return
     }
     $null = New-Item -ItemType Directory -Force (Split-Path $Path)
     $partial = "$Path.partial"
     & curl.exe --fail --location --show-error --retry 2 --continue-at - --output $partial $Uri
     if ($LASTEXITCODE) { throw "Download interrupted. Run -Install again to resume $Path" }
-    if ((Get-FileHash -LiteralPath $partial).Hash -ne $Digest) { throw "Invalid SHA-256 for $partial" }
+    Confirm-ArtifactDigest $partial $Digest
     Move-Item -LiteralPath $partial -Destination $Path
 }
 
@@ -71,6 +86,7 @@ if ($Install) {
 foreach ($item in @($py,$exe,"$files/$weight","$files/$ple","$tokenizer/vocab.json")) {
     if (-not (Test-Path -LiteralPath $item -PathType Leaf)) { throw "Missing $item. Run this script with -Install." }
 }
+if ($InstallOnly) { return }
 $config = @{
     # The pack path selects the community weights. Control requires its canonical tier ID.
     model_name='qwen4-35b-a3b-compact'
@@ -79,11 +95,15 @@ $config = @{
     tokenizer=$tokenizer
     exe=$exe
     cwd=$root
-    args=@('--model',"$files/$weight",'--ple-gguf',"$files/$ple",'--max-ctx',"$Context",'--device',"$GpuIndex",'--kv','int8')
+    # Bind CUDA's device 0 by UUID so nvidia-smi and CUDA enumeration order can differ.
+    env=@{CUDA_VISIBLE_DEVICES=$hardware.Gpu.Uuid}
+    args=@('--model',"$files/$weight",'--ple-gguf',"$files/$ple",'--max-ctx',"$Context",'--device','0','--kv','int8')
     effort='off'
     mtp=$false
     drafting='off'
 }
+$prefill = Get-Qwen4CompactPrefill -Context $Context -DataDirectory $root -Hardware $hardware
+if ($prefill) { $config.args += @('--chunk',$prefill) }
 $cfgPath = Join-Path $root ("compact-$Port-" + [guid]::NewGuid().ToString('N') + '.json')
 [IO.File]::WriteAllText($cfgPath,($config | ConvertTo-Json -Depth 3))
 $options = @('--engine','strata','--config',$cfgPath,'--host','127.0.0.1','--port',"$Port",'--parallel','1','--idle-unload','300')

@@ -204,7 +204,15 @@ can retain the independent OpenClaw and DeepSeek Harness connections below.
 
 ## Qwen4 Compact Abliterated on Windows
 
-Run SC117's text-only Compact model on a separate loopback endpoint. Tested with an RTX 4090 Laptop 16 GB and 64 GB RAM on Windows x64. Allow about 30 GB of free disk space and use an NVIDIA driver with CUDA 13 support. The installer verifies pinned model and runtime checksums.
+From the checkout on Windows x64, deploy the model and Harness together and create or refresh the **DeepSeek + Strata** desktop shortcut:
+
+```powershell
+npm run deploy:qwen4-deepseek
+```
+
+Use a supported Node.js/npm version, a CUDA 13-capable NVIDIA driver and a GPU with at least 12 GB of VRAM. Allow about 30 GB of disk space. Browser tools use an installed Google Chrome. GitHub tools use the authenticated local `gh` CLI. Run upgrades in the existing checkout to keep its workspace, conversations and tool settings. Open the same shortcut after signing in to Windows.
+
+For the standalone text-only loopback API, start SC117's Compact model with the command below. The installer verifies pinned model and runtime checksums.
 
 ```powershell
 .\Start-Qwen4Compact.ps1 -Install -Lazy
@@ -214,7 +222,9 @@ Open <http://127.0.0.1:8084/> or connect an OpenAI-compatible client to `http://
 
 On the tested laptop, three Chinese prompts with 256 generated tokens each reached 109–112 output tokens/s with plain decoding and 76–83 with MTP at 128K. A 21,545-token synthetic conversation took 7 seconds to first text, then 0.11 seconds on follow-up with 21,800 cached tokens. At 256K, one 259,632-token retrieval test returned the correct identifier after 93 seconds of initial prompt processing.
 
-To connect the existing **DeepSeek + Strata** desktop shortcut to this 128K endpoint, run `.\Connect-DeepSeekQwen4.ps1` once from the installed checkout. Harness reuses its workspace, session store and local tools. The same shortcut starts the model service in the background on demand after Windows sign-in. Desktop controls use the Windows accessibility tree and browser controls use Chrome DevTools.
+For a connection-only update after installing the model, run `.\Connect-DeepSeekQwen4.ps1`. The shortcut starts the model service in the background on demand. Desktop controls use the Windows accessibility tree and browser controls use Chrome DevTools.
+
+The launcher selects the supported NVIDIA GPU with the most VRAM. For an RTX 4090 Laptop GPU with 16 GB VRAM and 64 GB-class system memory, 128K automatically uses a 1024-token prefill chunk. Other hardware and context sizes use engine defaults. An existing `.runtime/qwen4-compact/prefill-chunk-128k.txt` takes precedence over hardware selection.
 
 ## Strata IQ3_S 128K on Windows
 

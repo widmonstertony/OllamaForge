@@ -10,6 +10,7 @@
     "repair:thread": "node repair-codex-thread.mjs",
     "test:thread-recovery": "node test-repair-codex-thread.mjs",
     "connect:deepseek": "node deepseek-harness.mjs connect",
+    "deploy:qwen4-deepseek": "powershell -NoProfile -ExecutionPolicy Bypass -File Connect-DeepSeekQwen4.ps1 -Install",
     "install:deepseek-shortcut": "node deepseek-harness.mjs shortcut",
     "test:deepseek-shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File test-deepseek-shortcut.ps1",
     "connect:assistants": "node strata-assistants.mjs connect",

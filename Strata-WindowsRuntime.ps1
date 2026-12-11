@@ -209,15 +209,43 @@ function Get-StrataHardwareProfile([double]$RamGiB, [object[]]$Gpus, [string]$Ar
     }
 }
 
+function Read-OllamaForgeNvidiaGpus {
+    $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if (-not $smi) { throw 'NVIDIA driver/nvidia-smi is missing. This Strata preset requires NVIDIA.' }
+    $lines = & $smi.Source --query-gpu=index,name,memory.total,uuid --format=csv,noheader,nounits
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot query NVIDIA GPUs. Check the NVIDIA driver before installing Strata.' }
+    $lines | ConvertFrom-Csv -Header Index,Name,MemoryMiB,Uuid | ForEach-Object {
+        [pscustomobject]@{ Index = [int]$_.Index.Trim(); Name = $_.Name.Trim(); MemoryMiB = [int]$_.MemoryMiB.Trim(); Uuid = $_.Uuid.Trim() }
+    }
+}
+
 function Read-StrataHardwareProfile {
     $ramGiB = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB
-    $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-    if (-not $smi) { throw 'NVIDIA driver/nvidia-smi is missing. This optional Strata preset requires NVIDIA; use npm run setup for ordinary Ollama models.' }
-    $lines = & $smi.Source --query-gpu=index,name,memory.total --format=csv,noheader,nounits
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot query NVIDIA GPUs. Check the NVIDIA driver before installing Strata.' }
-    $gpus = @($lines | ConvertFrom-Csv -Header Index,Name,MemoryMiB | ForEach-Object {
-        [pscustomobject]@{ Index = [int]$_.Index.Trim(); Name = $_.Name.Trim(); MemoryMiB = [int]$_.MemoryMiB.Trim() }
-    })
+    $gpus = @(Read-OllamaForgeNvidiaGpus)
     $cpu = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Name
     Get-StrataHardwareProfile -RamGiB $ramGiB -Gpus $gpus -Architecture $env:PROCESSOR_ARCHITECTURE -CpuName $cpu
+}
+
+function Get-Qwen4CompactHardwareProfile([object[]]$Gpus, [double]$RamGiB, [Nullable[int]]$GpuIndex) {
+    $gpu = $Gpus | Where-Object { $null -eq $GpuIndex -or $_.Index -eq $GpuIndex } |
+        Sort-Object -Property @{Expression='MemoryMiB';Descending=$true},Index | Select-Object -First 1
+    if (-not $gpu -or $gpu.MemoryMiB -lt 11264) {
+        throw 'Qwen4 Compact requires an available NVIDIA GPU with 12 GB of VRAM.'
+    }
+    $prefill = $null
+    if ($gpu.Name -match '\bRTX 4090 Laptop GPU$' -and $gpu.MemoryMiB -ge 15360 -and $RamGiB -ge 60) {
+        $prefill = '1024'
+    }
+    [pscustomobject]@{Gpu=$gpu; PrefillChunk128K=$prefill}
+}
+
+function Get-Qwen4CompactPrefill([int]$Context, [string]$DataDirectory, $Hardware) {
+    if ($Context -ne 131072) { return }
+    $prefillPath = Join-Path $DataDirectory 'prefill-chunk-128k.txt'
+    if (Test-Path -LiteralPath $prefillPath -PathType Leaf) {
+        $prefill = [IO.File]::ReadAllText($prefillPath).Trim()
+        if ($prefill -match '^(512|1024|2048|4096)$') { return $prefill }
+        Write-Warning "Ignoring invalid prefill chunk in $prefillPath"
+    }
+    $Hardware.PrefillChunk128K
 }

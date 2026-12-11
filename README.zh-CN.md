@@ -180,7 +180,15 @@ OpenClaw 和 DeepSeek Harness，它们独立于原生云端模型目录。
 
 ## Windows 千问 4 Compact Abliterated
 
-独立的文字聊天服务，适合配备 NVIDIA 显卡的 Windows x64 电脑。在 16 GB RTX 4090 Laptop 和 64 GB 内存上验证了 128K 和 256K 两档。默认使用 128K、int8 KV、单会话、关闭思考和推测解码。下载使用固定版本和 SHA-256 校验。首次安装请在目标盘预留约 30 GB，显卡驱动须支持 CUDA 13。
+在 Windows x64 电脑上，从仓库根目录执行一条命令，安装模型和 Harness 并创建或更新 **DeepSeek + Strata** 桌面图标。
+
+```powershell
+npm run deploy:qwen4-deepseek
+```
+
+需要受支持的 Node.js/npm、支持 CUDA 13 的 NVIDIA 驱动和 12 GB 级或以上显卡，首次部署请预留约 30 GB 磁盘空间。Chrome 工具使用已安装的 Google Chrome，GitHub 工具使用本机已登录的 `gh`。已有工作区、对话和工具设置继续沿用。更新已有部署时，在原 checkout 执行。登录 Windows 后点同一个图标即可。
+
+也可单独运行本地文字聊天服务。默认使用 128K、int8 KV、单会话、关闭思考和推测解码。下载使用固定版本和 SHA-256 校验。
 
 ```powershell
 .\Start-Qwen4Compact.ps1 -Install -Lazy
@@ -190,7 +198,9 @@ OpenClaw 和 DeepSeek Harness，它们独立于原生云端模型目录。
 
 在上述笔记本上，三道中文题各生成 256 个 token，128K 档实测普通解码 109–112 token/s，新版 MTP 为 76–83 token/s。一次 21,545-token 的合成长输入耗时约 7 秒出首字，续聊复用 21,800 个 token 后首字约 0.11 秒。256K 档通过了 259,632-token 的单次检索测试，首次读取耗时 93 秒。
 
-要把**现有 DeepSeek + Strata 桌面图标**切到上述 128K 服务，在同一仓库运行一次 `.\Connect-DeepSeekQwen4.ps1`。它沿用 Harness 的工作区、会话库和本地工具。以后登录 Windows 后直接点原图标；如果 8084 尚未启动，图标会在后台启动它。文字模型通过 Windows 辅助功能树操作桌面，通过 Chrome DevTools 操作网页。
+模型已安装时，可用 `.\Connect-DeepSeekQwen4.ps1` 单独更新连接。图标会按需在后台启动模型服务。文字模型通过 Windows 辅助功能树操作桌面，通过 Chrome DevTools 操作网页。
+
+启动器选择显存最大的受支持 NVIDIA 显卡。16 GB RTX 4090 Laptop 搭配 64 GB 级内存时，128K 自动使用 `1024` 预填充分块。其他机型和上下文使用引擎默认值。已有的 `.runtime/qwen4-compact/prefill-chunk-128k.txt` 继续优先于自动选择。
 
 ## Windows Strata IQ3_S 128K
 
