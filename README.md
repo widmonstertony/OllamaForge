@@ -190,6 +190,18 @@ index repair below. Genuine provider changes require a separately requested fork
 Cloud/local in-place switching in one old chat is not promised. Local GUI users
 can retain the independent OpenClaw and DeepSeek Harness connections below.
 
+## Qwen4 Compact Abliterated on Windows
+
+Run SC117's text-only Compact model on a separate loopback endpoint. Tested with an RTX 4090 Laptop 16 GB and 64 GB RAM on Windows x64. Allow about 30 GB of free disk space and use an NVIDIA driver with CUDA 13 support. The installer verifies pinned model and runtime checksums.
+
+```powershell
+.\Start-Qwen4Compact.ps1 -Install -Lazy
+```
+
+Open <http://127.0.0.1:8084/> or connect an OpenAI-compatible client to `http://127.0.0.1:8084/v1` with model ID `qwen4-35b-a3b-compact`. The default uses 131072 context, int8 KV, one slot, reasoning off and drafting off. Add `-Context 262144` for longer inputs. Subsequent starts can omit `-Install`. Lazy loading releases VRAM after five idle minutes. Set `-DataDirectory` on installation and subsequent starts to use a different SSD. Existing DeepSeek and Codex connections keep their own settings.
+
+On the tested laptop, three Chinese prompts with 256 generated tokens each reached 109–112 output tokens/s with plain decoding and 76–83 with MTP at 128K. A 21,545-token synthetic conversation took 7 seconds to first text, then 0.11 seconds on follow-up with 21,800 cached tokens. At 256K, one 259,632-token retrieval test returned the correct identifier after 93 seconds of initial prompt processing.
+
 ## Strata IQ3_S 128K on Windows
 
 ### One-command SC117 Abliterated deployment
