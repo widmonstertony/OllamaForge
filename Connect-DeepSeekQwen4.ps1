@@ -7,7 +7,18 @@ $model = 'qwen4-35b-a3b-compact'
 $runner = Join-Path $PSScriptRoot 'Start-Qwen4Compact.ps1'
 $data = Join-Path $PSScriptRoot '.runtime\qwen4-compact'
 if (-not $EnsureServiceOnly) { $node = Resolve-OllamaForgeNode }
-if ($Install) { & $runner -Install -InstallOnly }
+if ($Install) {
+    $harnessState = Join-Path $PSScriptRoot '.runtime\deepseek-harness'
+    $hasWorkspace = (Test-Path -LiteralPath (Join-Path $harnessState 'connection.json')) -or
+        (Test-Path -LiteralPath (Join-Path $harnessState 'home')) -or
+        (Test-Path -LiteralPath (Join-Path $harnessState 'ollamaforge.patch.yml'))
+    if (-not $EnsureServiceOnly -and -not $hasWorkspace) {
+        # A new Harness defaults to the checkout as its workspace.
+        & (Join-Path $PSScriptRoot 'Repair-DeepSeekWorkspace.ps1') -Path $PSScriptRoot -Apply `
+            -BackupDirectory (Join-Path $harnessState 'recovery\workspace-permissions')
+    }
+    & $runner -Install -InstallOnly
+}
 function Test-CompactService {
     try { $health = Invoke-RestMethod "$service/health" -TimeoutSec 3 } catch { return $false }
     if ($health.service -ne 'strata' -or $health.model -ne $model -or $health.max_context -ne 131072) {

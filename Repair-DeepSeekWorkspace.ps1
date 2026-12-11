@@ -1,6 +1,10 @@
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$Path, [switch]$Apply, [string]$BackupDirectory)
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    # npm can inherit a PowerShell 7 module path when it starts Windows PowerShell.
+    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+}
 $item = Get-Item -LiteralPath $Path -Force
 if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Select an ordinary project directory.' }
 $target = $item.FullName.TrimEnd('\')

@@ -188,6 +188,8 @@ npm run deploy:qwen4-deepseek
 
 需要受支持的 Node.js/npm、支持 CUDA 13 的 NVIDIA 驱动和 12 GB 级或以上显卡，首次部署请预留约 30 GB 磁盘空间。Chrome 工具使用已安装的 Google Chrome，GitHub 工具使用本机已登录的 `gh`。已有工作区、对话和工具设置继续沿用。更新已有部署时，在原 checkout 执行。登录 Windows 后点同一个图标即可。
 
+首次部署会先检查新 checkout 的目录权限。需要修复时，只给当前目录所有者补齐隔离 PowerShell 所需的权限，并备份原 ACL。已有 Harness 状态时跳过这项预检。
+
 也可单独运行本地文字聊天服务。默认使用 128K、int8 KV、单会话、关闭思考和推测解码。下载使用固定版本和 SHA-256 校验。
 
 ```powershell

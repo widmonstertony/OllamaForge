@@ -212,6 +212,8 @@ npm run deploy:qwen4-deepseek
 
 Use a supported Node.js/npm version, a CUDA 13-capable NVIDIA driver and a GPU with at least 12 GB of VRAM. Allow about 30 GB of disk space. Browser tools use an installed Google Chrome. GitHub tools use the authenticated local `gh` CLI. Run upgrades in the existing checkout to keep its workspace, conversations and tool settings. Open the same shortcut after signing in to Windows.
 
+First-time deployment checks the new checkout's directory permissions before installing the runtime. If required, it grants the checkout's existing owner only the directory rights needed by the isolated PowerShell tool and backs up the original ACL. Existing Harness state skips this preflight.
+
 For the standalone text-only loopback API, start SC117's Compact model with the command below. The installer verifies pinned model and runtime checksums.
 
 ```powershell

@@ -33,6 +33,50 @@ try {
     try { $null = Get-Qwen4CompactHardwareProfile -Gpus $gpus -RamGiB 64 -GpuIndex 0 } catch { $rejected = $true }
     if (-not $rejected) { throw 'An explicitly selected undersized GPU must be rejected.' }
     Write-Host 'PASS: Compact GPU selection, 128K tuning, fallback and saved override.'
+    foreach ($case in @(
+        @{Name='fresh'; State=''; ServiceOnly=$false; Fail=$false; Expected='acl,install,connect,shortcut'},
+        @{Name='configured'; State='connection.json'; ServiceOnly=$false; Fail=$false; Expected='install,connect,shortcut'},
+        @{Name='existing-home'; State='home'; ServiceOnly=$false; Fail=$false; Expected='install,connect,shortcut'},
+        @{Name='existing-patch'; State='ollamaforge.patch.yml'; ServiceOnly=$false; Fail=$false; Expected='install,connect,shortcut'},
+        @{Name='service-only'; State=''; ServiceOnly=$true; Fail=$false; Expected='install'},
+        @{Name='denied'; State=''; ServiceOnly=$false; Fail=$true; Expected='acl'}
+    )) {
+        $deployFixture = New-Item -ItemType Directory (Join-Path $testRoot ('Compact deploy ' + $case.Name))
+        Copy-Item (Join-Path $PSScriptRoot 'Connect-DeepSeekQwen4.ps1') $deployFixture.FullName
+        if ($case.State) {
+            $state = New-Item -ItemType Directory -Force (Join-Path $deployFixture.FullName '.runtime\deepseek-harness')
+            $type = if ($case.State -eq 'home') { 'Directory' } else { 'File' }
+            New-Item -ItemType $type -Path (Join-Path $state.FullName $case.State) | Out-Null
+        }
+        if ($case.Fail) { New-Item -ItemType File (Join-Path $deployFixture.FullName 'deny-acl') | Out-Null }
+        @'
+function Resolve-OllamaForgeNode { Join-Path $PSScriptRoot 'Test-Node.ps1' }
+function Invoke-RestMethod { param($Uri,$TimeoutSec) @{service='strata';model='qwen4-35b-a3b-compact';max_context=131072} }
+'@ | Set-Content (Join-Path $deployFixture.FullName 'Strata-WindowsRuntime.ps1')
+        @'
+param([string]$Path,[switch]$Apply,[string]$BackupDirectory)
+if (-not $Apply -or $Path -ne $PSScriptRoot -or $BackupDirectory -ne (Join-Path $PSScriptRoot '.runtime\deepseek-harness\recovery\workspace-permissions')) {
+    throw 'Unexpected ACL scope'
+}
+Add-Content (Join-Path $PSScriptRoot 'events.txt') 'acl'
+if (Test-Path (Join-Path $PSScriptRoot 'deny-acl')) { throw 'Simulated access denied' }
+'@ | Set-Content (Join-Path $deployFixture.FullName 'Repair-DeepSeekWorkspace.ps1')
+        @'
+param([switch]$Install,[switch]$InstallOnly)
+if (-not ($Install -and $InstallOnly)) { throw 'Unexpected model installer mode' }
+Add-Content (Join-Path $PSScriptRoot 'events.txt') 'install'
+'@ | Set-Content (Join-Path $deployFixture.FullName 'Start-Qwen4Compact.ps1')
+        'Add-Content (Join-Path $PSScriptRoot "events.txt") "connect"; $global:LASTEXITCODE = 0' |
+            Set-Content (Join-Path $deployFixture.FullName 'Test-Node.ps1')
+        'Add-Content (Join-Path $PSScriptRoot "events.txt") "shortcut"' |
+            Set-Content (Join-Path $deployFixture.FullName 'Install-DeepSeekShortcut.ps1')
+        $failed = $false
+        try { & (Join-Path $deployFixture.FullName 'Connect-DeepSeekQwen4.ps1') -Install -EnsureServiceOnly:$case.ServiceOnly }
+        catch { $failed = $true; if (-not $case.Fail -or $_.Exception.Message -ne 'Simulated access denied') { throw } }
+        $events = (Get-Content (Join-Path $deployFixture.FullName 'events.txt')) -join ','
+        if ($failed -ne $case.Fail -or $events -ne $case.Expected) { throw "Unexpected Compact deploy flow for $($case.Name): $events" }
+    }
+    Write-Host 'PASS: Compact deploy checks directory permissions before installing and skips existing state and model-only startup.'
     $hostFixture = Join-Path $testRoot ('Host with spaces '+[char]0x7528+[char]0x6237)
     New-Item -ItemType Directory -Path $hostFixture | Out-Null
     $probeSource = 'using System; using System.Runtime.InteropServices; public static class ConsoleProbe { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); }'
