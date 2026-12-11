@@ -75,6 +75,18 @@ Each backend has separate 128K/64K aliases sharing installed weights. Ordinary
 launches and the desktop shortcut remember the chosen backend. Setup itself
 does not download weights or change Codex's cloud settings.
 
+A fresh Apple Silicon setup prefers Qwen4 35B A3B Abliterated MLX INT4 with
+MTP at 128K when the local alias is already installed in Ollama. To switch an
+existing Harness setup to that alias, run:
+
+```sh
+npm run launch:macos-harness -- --model qwen4-35b-a3b-abliterated-mlx-4bit-128k:latest
+```
+
+The existing desktop shortcut uses the saved selection on the next launch.
+For this Ollama model, Harness passes final LF and CRLF line endings separately
+to preserve the exact text written by the file tool.
+
 To add Huihui Qwen 3.8 27B Abliterated as an option, download the
 [MLX 4-bit affine weights](https://huggingface.co/daguoagi/Huihui-Qwen3.8-27B-abliterated-MLX-4bit/tree/04e51e1be8e1388f38fff8ec567a6e3277769e76)
 to a directory called `mlx` and save this `Modelfile` in its parent directory.

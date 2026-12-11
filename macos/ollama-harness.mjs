@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { connectHarness, launchHarness, ROOT, RUNTIME, resolveProjectWorkspace, savedHarnessOptions, parseHarnessArgs } from '../deepseek-harness.mjs';
 import { atomicWrite } from '../ollama-chatgpt-hybrid.mjs';
+import { QWEN4_MODEL } from '../deepseek-qwen4-tools.mjs';
 
 const backends = new Map([
   ['qwen3.8:27b', 'qwen3.8-codex'],
@@ -19,9 +20,16 @@ const optionalModels = new Map([
 ]);
 
 function modelAliases(source) {
+  if (source === QWEN4_MODEL) return [{ model: source, context: 131072 }];
   const prefix = backends.get(source);
-  if (!prefix) throw new Error('Supported --model values: ' + [...backends.keys()].join(', '));
+  if (!prefix) throw new Error('Supported --model values: ' + [...backends.keys(), QWEN4_MODEL].join(', '));
   return [128, 64].map(size => ({ model: prefix + '-' + size + 'k:latest', context: size * 1024 }));
+}
+
+export function selectMacHarnessModel(installed, savedModel, requestedModel) {
+  return requestedModel
+    ?? [QWEN4_MODEL, ...backends.keys()].find(source => modelAliases(source)[0].model === savedModel)
+    ?? (installed.has(QWEN4_MODEL) ? QWEN4_MODEL : 'qwen3.8:27b');
 }
 
 async function localJSON(route, body) {
@@ -117,18 +125,20 @@ async function main() {
   // Ordinary shortcut launches retain the backend selected during setup.
   const saved = savedHarnessOptions(parseHarnessArgs(['launch']));
   let workspace = saved.workspace ?? ROOT;
-  let baseModel = [...backends.keys()].find(source => modelAliases(source)[0].model === saved.model) ?? 'qwen3.8:27b';
+  let requestedModel;
   for (let index = 3; index < process.argv.length; index++) {
     const argument = process.argv[index];
     if (argument === '--no-open') noOpen = true;
     else if (optionalModels.has(argument)) requestedModels.add(optionalModels.get(argument));
-    else if (argument === '--model' && process.argv[index + 1]) baseModel = process.argv[++index];
+    else if (argument === '--model' && process.argv[index + 1]) requestedModel = process.argv[++index];
     else if (argument === '--workspace' && process.argv[index + 1]) workspace = process.argv[++index];
     else throw new Error('Unknown option: ' + argument);
   }
   workspace = resolveProjectWorkspace(workspace);
-  const models = modelAliases(baseModel);
   await ensureOllama();
+  const available = new Set((await localJSON('/api/tags')).models?.map(model => model.name));
+  const baseModel = selectMacHarnessModel(available, saved.model, requestedModel);
+  const models = modelAliases(baseModel);
   await ensureModels(baseModel, models);
   const installed = new Set((await localJSON('/api/tags')).models?.map(model => model.name));
   const previousModels = saved['base-url'] === 'http://127.0.0.1:11434/v1' ? [
@@ -150,7 +160,7 @@ async function main() {
     command: 'launch', port: 3080, workspace, noOpen,
     'base-url': 'http://127.0.0.1:11434/v1', api: 'openai-responses',
     model: models[0].model, context: models[0].context,
-    'extra-model': models[1].model, 'extra-context': models[1].context,
+    ...(models[1] ? { 'extra-model': models[1].model, 'extra-context': models[1].context } : {}),
     additionalModels,
     'tool-profile': 'local-controls',
   };

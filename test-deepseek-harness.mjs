@@ -3,6 +3,8 @@ import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConn
 import { projectNativeResult } from './deepseek-native-provider.mjs';
 import { selectTools, toolPresentation } from './deepseek-strata-tools.mjs';
 import { createRestartHandler } from './deepseek-restart-guard.mjs';
+import { decodeWriteArguments, encodeWriteSchema, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
+import { selectMacHarnessModel } from './macos/ollama-harness.mjs';
 
 let closedInitiators = 0;
 let busy = true;
@@ -127,6 +129,33 @@ assert.deepEqual(buildHarnessPatch(vision)[0].config.providers['ollamaforge-loca
 assert.equal(patch[0].config.providers['ollamaforge-local'].models[0].input[0], 'text');
 assert.deepEqual(patch[0].config.providers['ollamaforge-local'].models[0].reasoningEfforts, { off: 'none', high: 'high' });
 assert.deepEqual(patch[1].config, { provider: 'ollamaforge-local', model: 'installed-iq3', reasoningEffort: 'off' });
+const stockWrite = { name: 'write', parameters: { type: 'object', required: ['file_path', 'content'],
+  properties: { file_path: { type: 'string' }, content: { type: 'string' }, sandbox_permissions: { type: 'string' } } } };
+const qwen4Write = encodeWriteSchema(stockWrite);
+assert.deepEqual(qwen4Write.parameters.required, ['file_path', 'content', 'ending']);
+assert.equal(qwen4Write.parameters.properties.sandbox_permissions, stockWrite.parameters.properties.sandbox_permissions);
+assert.equal(stockWrite.parameters.properties.content.type, 'string');
+for (const [text, ending, expected] of [[' hello\n', ['LF'], ' hello\n'], ['世界', ['CRLF'], '世界\r\n'],
+  ['no newline\n', [], 'no newline'], ['', [], ''], ['', ['LF'], '\n'],
+  ['one\ntwo', ['LF', 'CRLF'], 'one\ntwo\n\r\n'], ['old model form\n', 'LF', 'old model form\n']]) {
+  const base = { file_path: 'result.txt', sandbox_permissions: 'workspace-write' };
+  assert.deepEqual(JSON.parse(decodeWriteArguments(JSON.stringify({ ...base, content: text, ending }))),
+    { ...base, content: expected });
+}
+const originalWriteArguments = JSON.stringify({ file_path: 'result.txt', content: 'no newline' });
+assert.equal(decodeWriteArguments(originalWriteArguments), originalWriteArguments);
+const qwen4Patch = buildHarnessPatch({ ...savedConnection, model: QWEN4_MODEL,
+  modelDetails: { runner: 'mlx', quantization_level: 'int4' } });
+assert.equal(qwen4Patch[1].config.model, QWEN4_MODEL);
+assert.match(qwen4Patch[0].config.providers['ollamaforge-local'].models[0].name, /MLX \+ MTP.*128K/);
+assert.ok(qwen4Patch[2].insert.some(plugin => plugin.id === 'ollamaforge-qwen4-tools'));
+const macModels = new Set([QWEN4_MODEL, 'qwen3.8:27b-dflash2-nvfp4']);
+assert.equal(selectMacHarnessModel(macModels), QWEN4_MODEL, 'A fresh Apple Silicon setup prefers installed Qwen4.');
+assert.equal(selectMacHarnessModel(macModels, QWEN4_MODEL), QWEN4_MODEL, 'The desktop shortcut retains Qwen4.');
+assert.equal(selectMacHarnessModel(macModels, 'qwen3.8-codex-dflash2-128k:latest'), 'qwen3.8:27b-dflash2-nvfp4');
+assert.equal(selectMacHarnessModel(macModels, QWEN4_MODEL, 'qwen3.8:27b-mlx'), 'qwen3.8:27b-mlx');
+assert.equal(selectMacHarnessModel(new Set()), 'qwen3.8:27b');
+assert.ok(!compactPatch[2].insert.some(plugin => plugin.id === 'ollamaforge-qwen4-tools'));
 const rawState = { content: [{ type: 'text', text: 'window tree' }, { type: 'image', data: 'keep-image' }], structuredContent: {
   snapshot_id: 's00000012', pid: 12, window_id: 42, elements_complete: true,
   elements: [{ element_index: 3, element_token: 's00000012:3', label: 'Editor', frame: { x: 1, y: 2 }, actions: ['text'] }],

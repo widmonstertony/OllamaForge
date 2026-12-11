@@ -66,6 +66,16 @@ npm run setup:macos-harness -- --model qwen3.8:27b-dflash2-nvfp4
 不同后端使用各自的 128K/64K 别名，共享已有权重；普通启动和桌面快捷方式会记住
 已选后端。配置命令本身不下载模型，不改 Codex 的云端设置。
 
+Apple Silicon 上，如果 Ollama 已安装 Qwen4 35B A3B Abliterated MLX INT4 + MTP 的 128K 别名，
+首次配置会优先选择它。已有 Harness 配置可运行：
+
+```sh
+npm run launch:macos-harness -- --model qwen4-35b-a3b-abliterated-mlx-4bit-128k:latest
+```
+
+原桌面快捷方式在下次启动时使用保存的模型。对这个 Ollama 模型，Harness 单独传递末尾的
+LF 或 CRLF，确保文件写入工具保留指定的换行。
+
 可选的 Huihui Qwen 3.8 27B Abliterated 使用 [MLX 4-bit affine 权重](https://huggingface.co/daguoagi/Huihui-Qwen3.8-27B-abliterated-MLX-4bit/tree/04e51e1be8e1388f38fff8ec567a6e3277769e76)。
 将权重和配置下载到 `mlx` 目录，并把下列 `Modelfile` 放在其上一级目录。
 

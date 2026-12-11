@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
+import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 
 export const DSH_VERSION = '0.2.1-rc.2';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
@@ -156,13 +157,15 @@ function harnessModelName(model) {
   const details = model.modelDetails ?? {};
   let title = id;
   if (/^huihui-qwen3\.8-27b-abliterated(?:-|$)/i.test(id)) title = 'Huihui Qwen 3.8 27B Abliterated';
+  else if (QWEN4_ABLITERATED.test(id)) title = 'Qwen4 35B A3B Abliterated';
   else if (/^qwen3\.8(?:-codex(?:-|$)|:27b(?:-|$))/i.test(id)) title = 'Qwen 3.8 27B';
   else if (/^qwen3\.5(?:-codex-fast(?:-|$)|:9b(?:-|$))/i.test(id)) title = 'Qwen 3.5 9B';
   if (title === id && !model.modelDetails) return `${id} (local)`;
   const quantization = details.quantization_level?.toUpperCase();
   const quant = ['NVFP4', 'INT4'].includes(quantization) ? `${quantization}（4-bit）` : quantization ?? '量化未报告';
-  const backend = /dflash2/i.test(id) ? `${details.format === 'gguf' ? 'GGUF' : 'MLX'} + DFlash2`
-    : /mlx/i.test(id) ? 'MLX' : details.format === 'gguf' ? 'GGUF' : details.runner ?? details.format;
+  const backend = model.model === QWEN4_MODEL && details.runner === 'mlx' ? 'MLX + MTP'
+    : /dflash2/i.test(id) ? `${details.format === 'gguf' ? 'GGUF' : 'MLX'} + DFlash2`
+      : /mlx/i.test(id) ? 'MLX' : details.format === 'gguf' ? 'GGUF' : details.runner ?? details.format;
   const context = model.contextWindow % 1024 === 0 ? `${model.contextWindow / 1024}K` : `${model.contextWindow} tokens`;
   return [title, quant, backend, context, model.images ? '截图视觉' : null, '本地'].filter(Boolean).join(' · ');
 }
@@ -171,6 +174,8 @@ export function buildHarnessPatch(connection) {
   validateLocalURL(connection.baseURL);
   const models = [connection, ...(connection.additionalModels ?? [])];
   const controls = connection.toolProfile === 'local-controls' ? [{ id: 'ollamaforge-local-controls', name: pathToFileURL(path.join(ROOT, 'deepseek-local-tools.mjs')).href }] : [];
+  const qwen4Ollama = connection.baseURL === 'http://127.0.0.1:11434/v1' && connection.api === 'openai-responses';
+  const qwen4Tools = qwen4Ollama && models.some(model => QWEN4_ABLITERATED.test(model.model));
   const nativeBrowser = connection.browserMode === 'native';
   const compact = isCompact(connection.baseURL, connection.model);
   const strata = compact || connection.baseURL === 'http://127.0.0.1:8080/v1';
@@ -187,12 +192,15 @@ export function buildHarnessPatch(connection) {
       retryPolicy: { mode: 'normal', maxRetries: 1 },
       models: models.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
         maxTokens: Math.min(8192, Math.floor(model.contextWindow / 4)), input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
-        reasoningEfforts: strata ? { off: 'none', high: 'high' } : false })),
+        reasoningEfforts: strata ? { off: 'none', high: 'high' }
+          : qwen4Ollama && QWEN4_ABLITERATED.test(model.model)
+            ? { off: 'none', low: 'low', high: 'high', xhigh: 'xhigh' } : false })),
     } } } },
     { id: 'agent-default-model', config: { provider: 'ollamaforge-local', model: connection.model,
       ...(strata ? { reasoningEffort: 'off' } : {}) } },
     { insert: [
       ...controls,
+      ...(qwen4Tools ? [{ id: 'ollamaforge-qwen4-tools', name: pathToFileURL(path.join(ROOT, 'deepseek-qwen4-tools.mjs')).href }] : []),
       ...(strataTools ? [{ id: 'ollamaforge-strata-tools', name: pathToFileURL(path.join(ROOT, 'deepseek-strata-tools.mjs')).href }] : []),
       { id: 'ollamaforge-computer-use', name: '@deepseek-ai/dsh-computer-use' },
       { id: 'ollamaforge-computer-driver', name: pathToFileURL(path.join(ROOT, 'deepseek-native-provider.mjs')).href,
@@ -276,6 +284,7 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-migrate-session.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs'))).digest('hex');
   const settings = JSON.stringify({ ...connection, port: options.port, workspace, sourceHash }, null, 2) + '\n';
