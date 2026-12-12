@@ -178,6 +178,7 @@ export function buildHarnessPatch(connection) {
   const qwen4Tools = qwen4Ollama && models.some(model => QWEN4_ABLITERATED.test(model.model));
   const nativeBrowser = connection.browserMode === 'native';
   const compact = isCompact(connection.baseURL, connection.model);
+  const usesCompactBudget = model => isCompact(connection.baseURL, model.model);
   const strata = compact || connection.baseURL === 'http://127.0.0.1:8080/v1';
   const strataTools = (compact || (strata && connection.model === 'qwen3.8-flash-next-iq3_s')) && !controls.length;
   return [
@@ -191,7 +192,8 @@ export function buildHarnessPatch(connection) {
       baseURL: connection.baseURL, streamIdleTimeoutMs: 600000,
       retryPolicy: { mode: 'normal', maxRetries: 1 },
       models: models.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
-        maxTokens: Math.min(8192, Math.floor(model.contextWindow / 4)), input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
+        maxTokens: Math.min(usesCompactBudget(model) ? 16384 : 8192, Math.floor(model.contextWindow / 4)),
+        input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
         reasoningEfforts: strata ? { off: 'none', high: 'high' }
           : qwen4Ollama && QWEN4_ABLITERATED.test(model.model)
             ? { off: 'none', low: 'low', high: 'high', xhigh: 'xhigh' } : false })),
@@ -212,7 +214,13 @@ export function buildHarnessPatch(connection) {
     ] },
     ...(strataTools ? [{ id: 'session-title-llm', disabled: true }] : []),
     { id: 'compaction-basic', config: {
-      modelPolicies: models.map(model => ({ provider: 'ollamaforge-local', model: model.model, ...localCompactionPolicy(model.contextWindow) })),
+      modelPolicies: models.map(model => {
+        const policy = localCompactionPolicy(model.contextWindow);
+        // Harness reserves completion tokens before applying this extra margin.
+        // Keep pressure close to the original 85% threshold at 128K.
+        if (usesCompactBudget(model)) policy.headroomTokens = Math.min(policy.headroomTokens, 4096);
+        return { provider: 'ollamaforge-local', model: model.model, ...policy };
+      }),
     } },
   ];
 }

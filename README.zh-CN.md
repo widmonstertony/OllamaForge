@@ -202,6 +202,8 @@ npm run deploy:qwen4-deepseek
 
 模型已安装时，可用 `.\Connect-DeepSeekQwen4.ps1` 单独更新连接。图标会按需在后台启动模型服务。文字模型通过 Windows 辅助功能树操作桌面，通过 Chrome DevTools 操作网页。
 
+在 DeepSeek Harness 中，128K Compact 每次模型请求最多可生成 16,384 token，思考和正文共用这份预算。摘要的上限仍是 2,048 token。
+
 启动器选择显存最大的受支持 NVIDIA 显卡。16 GB RTX 4090 Laptop 搭配 64 GB 级内存时，128K 自动使用 `1024` 预填充分块。其他机型和上下文使用引擎默认值。已有的 `.runtime/qwen4-compact/prefill-chunk-128k.txt` 继续优先于自动选择。
 
 ## Windows Strata IQ3_S 128K

@@ -226,6 +226,8 @@ On the tested laptop, three Chinese prompts with 256 generated tokens each reach
 
 For a connection-only update after installing the model, run `.\Connect-DeepSeekQwen4.ps1`. The shortcut starts the model service in the background on demand. Desktop controls use the Windows accessibility tree and browser controls use Chrome DevTools.
 
+In DeepSeek Harness, the 128K Compact model can generate up to 16,384 tokens per request, shared between thinking and the answer. Compaction summaries retain their separate 2,048-token limit.
+
 The launcher selects the supported NVIDIA GPU with the most VRAM. For an RTX 4090 Laptop GPU with 16 GB VRAM and 64 GB-class system memory, 128K automatically uses a 1024-token prefill chunk. Other hardware and context sizes use engine defaults. An existing `.runtime/qwen4-compact/prefill-chunk-128k.txt` takes precedence over hardware selection.
 
 ## Strata IQ3_S 128K on Windows
