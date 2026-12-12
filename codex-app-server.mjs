@@ -32,7 +32,7 @@ export function findCodex(env = process.env, platform = process.platform) {
 }
 
 // Official stdio protocol only: no app bundle, database, auth or provider patches.
-export async function connectCodex({ executable = findCodex(), env = process.env, timeoutMs = 120000, spawnProcess = spawn } = {}) {
+export async function connectCodex({ executable = findCodex(), env = process.env, timeoutMs = 120000, spawnProcess = spawn, experimentalApi = false } = {}) {
   const nodeEntry = /\.[cm]?js$/i.test(executable);
   const child = spawnProcess(nodeEntry ? process.execPath : executable, [...(nodeEntry ? [executable] : []), 'app-server', '--listen', 'stdio://'], {
     env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -81,7 +81,10 @@ export async function connectCodex({ executable = findCodex(), env = process.env
     lines.close();
   };
   try {
-    await request('initialize', { clientInfo: { name: 'ollamaforge_recovery', title: 'OllamaForge Thread Recovery', version: '0.1.0' } });
+    await request('initialize', {
+      clientInfo: { name: 'ollamaforge_recovery', title: 'OllamaForge Thread Recovery', version: '0.1.0' },
+      ...(experimentalApi ? { capabilities: { experimentalApi: true } } : {}),
+    });
     send({ method: 'initialized', params: {} });
     return { request, close };
   } catch (error) { await close(); throw error; }

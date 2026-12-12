@@ -117,6 +117,7 @@ macos/*
 !macos/install-direct-shortcut.mjs
 !macos/metal-codex.mjs
 !macos/native-codex.mjs
+!macos/new-model-chat.mjs
 !macos/ollama-harness.mjs
 !macos/mlx-kv4-service.py
 !macos/mlx-kv4-worker.py
