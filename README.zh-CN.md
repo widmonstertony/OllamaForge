@@ -220,6 +220,10 @@ npm run deploy:strata-abliterated
 
 数据默认存放在与仓库同级的 **Strata-data**。可以用 `-DataDirectory` 选择其他 SSD，也可以用 `-ModelDirectory` 指向存有两个原名 SC117 分片的目录。例如 `npm run deploy:strata-abliterated -- -DataDirectory "E:\AI data" -ModelDirectory "E:\Models\SC117\IQ3_S"`。安装器按固定版本的 SHA-256 校验两个文件，支持断点续传，单独建立 pack，保留已有权重。上下文 131,072，KV 为 Q4_0，MTP 和 drafting 关闭。消融已写入权重，显卡和常驻内存预算按目标机器选择。
 
+在 Windows 上运行 `npm run check:strata` 可预览选中的显卡和内存预算。64 GB 级机器给常驻专家分配 28 GiB，会话缓存使用 1 个槽位、共 2,048 MiB。内存越大，常驻预算越高，最高 48 GiB。达到上限时，2 个槽位共享 2,560 MiB 会话缓存。安装器至少预留 2,048 MiB 显存，预填充分块由 Strata 自动选择。降低内存占用可能增加 SSD 读取。
+
+已有安装拉取更新后，可在空闲时运行 `npm run restart:strata`，也可以等下次登录冷启动。启动器会识别旧版 SC117 默认参数，确认启动计划无需下载后再升级。登录时保留自定义预设。重新执行部署命令则按本机硬件重新配置。长上下文运行时尽量避免同时启动其他高内存负载。
+
 [固定版本的模型分片](https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF/tree/90a3350cd800ec1fe0d1660a38414ad9e985782f/IQ3_S)
 
 ### 其他 Strata 命令
@@ -301,7 +305,7 @@ npm run launch:deepseek
 
 新连接的 128K Strata IQ3_S 模型默认使用 Chat Completions。恢复旧长对话时，模型模板跳过已结束轮次的思考草稿，保留用户和助手正文、工具调用和结果。本轮的工具步骤仍可使用本轮思考。历史记录与 High / Off 选择保存在原会话中。已保存的连接沿用其协议；要将现有 Strata 连接切到此模式，在模型空闲时运行 `npm run launch:deepseek -- --api openai-completions`。
 
-在 i9-13950HX、RTX 4090 Laptop 16 GB、64 GB 内存上，使用 Strata v0.2.20 和已载入的模型，隔离网页会话的首轮输入从 41,411 降到 2,361 个 token，可见回复从 35.8 秒降到 7.7 秒。连续两次追问只需新读 30 和 25 个 token，分别用时 1.31 和 0.94 秒。日常工作区另测两次，首轮为 11.0–18.5 秒，追问为 2.34–4.77 秒。此硬件组合采用 8,192-token 预填充分块和 36 GiB 常驻专家预算，其他机型沿用自适应配置。
+在 i9-13950HX、RTX 4090 Laptop 16 GB、64 GB 内存上，使用 Strata v0.2.20 和已载入的模型，隔离网页会话的首轮输入从 41,411 降到 2,361 个 token，可见回复从 35.8 秒降到 7.7 秒。连续两次追问只需新读 30 和 25 个 token，分别用时 1.31 和 0.94 秒。日常工作区另测两次，首轮为 11.0–18.5 秒，追问为 2.34–4.77 秒。以上历史测速使用的是调整前的内存配置。
 
 首次连接或重新部署时，Web 界面默认使用中文，并保存到本机 Harness 的语言设置中，
 不再随浏览器语言变回英文。以后在“设置 → 通用设置 → 语言”中手动选择的语言会保留。

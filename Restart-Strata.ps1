@@ -23,6 +23,12 @@ try {
     if ($resume) { Stop-ScheduledTask -TaskName $taskName }
     # Keep the cloud gateway and bridge alive while only the local model reloads.
     & (Join-Path $PSScriptRoot 'Setup-Strata.ps1') -InfrastructureOnly
+    # An inference may have started while preparing the bridge.
+    if ($health) {
+        $current = Invoke-RestMethod http://127.0.0.1:8080/health -TimeoutSec 3
+        $live = if (-not $Force) { Invoke-RestMethod http://127.0.0.1:8080/metrics -TimeoutSec 3 }
+        Assert-OllamaForgeStrataRestart -Health $current -Metrics $live -Force:$Force
+    }
     Write-Host 'Restarting the saved IQ3_S 128K preset. Local requests wait for model loading.'
     & $strata launch --stop --preset 'Codex IQ3_S 128K' --yes --no-tui
     if ($LASTEXITCODE -ne 0) { throw 'Official Strata stop failed. No process was force-killed.' }

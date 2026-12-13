@@ -244,6 +244,10 @@ This deploys SC117's baked Qwen3.8 Flash Next IQ3_S, registers the login task, c
 
 The default data directory is **Strata-data beside the checkout**. Pass `-DataDirectory` to select another SSD. Pass `-ModelDirectory` to use a folder containing the two original SC117 GGUF filenames. For example, `npm run deploy:strata-abliterated -- -DataDirectory "E:\AI data" -ModelDirectory "E:\Models\SC117\IQ3_S"`. The installer verifies both SHA-256 digests from a pinned revision, resumes incomplete downloads and builds a separate pack. It keeps existing weights. Context is 131,072 tokens, KV is Q4_0, MTP and drafting are off, and the baked model needs no external control vector. GPU selection and resident memory budget are calculated on the target machine.
 
+On Windows, run `npm run check:strata` to preview the selected GPU and memory limits. A 64 GB class PC uses 28 GiB for resident experts and one 2,048 MiB conversation cache slot. The expert budget increases with physical RAM up to 48 GiB. At that cap, two slots share 2,560 MiB. The installer reserves at least 2,048 MiB of VRAM and lets Strata choose the prefill chunk size. Lower RAM use can increase SSD reads.
+
+Existing installations can pull the update and run `npm run restart:strata` when idle, or wait for the next cold start at login. The launcher upgrades recognized legacy SC117 defaults after a download-free plan check. Custom presets are left alone at login. An explicit deployment reapplies hardware defaults. Avoid running other memory-heavy workloads alongside long prompts.
+
 [Model files at the pinned revision](https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF/tree/90a3350cd800ec1fe0d1660a38414ad9e985782f/IQ3_S)
 
 ### Other Strata commands
@@ -339,7 +343,7 @@ With the GPU idle, run `npm run test:deepseek-latency` for a live two-turn memor
 
 New Strata IQ3_S 128K connections default to Chat Completions. During resume, the model template skips completed turns' reasoning while retaining user and assistant text, tool calls, and results. Tool steps in the current turn can still use that turn's reasoning. The original session retains its event history and High / Off selection. Saved connections keep their protocol. To switch an existing Strata connection, run `npm run launch:deepseek -- --api openai-completions` while the model is idle.
 
-On an i9-13950HX with a 16 GB RTX 4090 Laptop GPU and 64 GB RAM, a matched Web test with Strata v0.2.20 and the model already loaded reduced first-turn input from 41,411 to 2,361 tokens and time to a visible reply from 35.8 to 7.7 seconds. Two follow-ups read 30 and 25 new tokens and took 1.31 and 0.94 seconds. Two runs in the everyday workspace took 11.0–18.5 seconds for the first reply and 2.34–4.77 seconds for follow-ups. This hardware profile uses 8,192-token prefill chunks and a 36 GiB resident expert budget. Other hardware retains adaptive settings.
+On an i9-13950HX with a 16 GB RTX 4090 Laptop GPU and 64 GB RAM, a matched Web test with Strata v0.2.20 and the model already loaded reduced first-turn input from 41,411 to 2,361 tokens and time to a visible reply from 35.8 to 7.7 seconds. Two follow-ups read 30 and 25 new tokens and took 1.31 and 0.94 seconds. Two runs in the everyday workspace took 11.0–18.5 seconds for the first reply and 2.34–4.77 seconds for follow-ups. These historical timings used the previous memory settings.
 
 Fresh deployments seed Chinese as the durable Web UI language, independent of
 the browser's language. Later choices in Settings → General → Language are

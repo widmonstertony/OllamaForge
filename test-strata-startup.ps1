@@ -159,7 +159,12 @@ Start-Sleep -Seconds 60
     $stub = ". '$common'`n" + @'
 function Initialize-OllamaForgeStrata { Join-Path $env:OLLAMAFORGE_RESTART_FIXTURE 'fake-strata.ps1' }
 function Invoke-RestMethod { param($Uri,$TimeoutSec)
-    if ($Uri -like '*/metrics') { return [pscustomobject]@{live=[pscustomobject]@{state='idle';queued=0}} }
+    if ($Uri -like '*/metrics') {
+        $case = Get-Content (Join-Path $env:OLLAMAFORGE_RESTART_FIXTURE 'case.json') -Raw | ConvertFrom-Json
+        $events = Get-Content (Join-Path $env:OLLAMAFORGE_RESTART_FIXTURE 'events.txt') -Raw
+        $queued = [int]($case.Busy -and $events -match 'infra')
+        return [pscustomobject]@{live=[pscustomobject]@{state='idle';queued=$queued}}
+    }
     return [pscustomobject]@{service='strata';model='qwen3.8-flash-next-iq3_s';loaded=$true;max_context=131072}
 }
 function Get-ScheduledTask { param($TaskName,$ErrorAction)
@@ -191,6 +196,7 @@ if ($RuntimeOnly) {
     foreach ($case in @(
         @{Enabled=$true;FailLoad=$false;Foreign=$false;Fails=$false;Events='pause,infra,stop-owned-profile,load,resume'},
         @{Enabled=$true;FailLoad=$true;Foreign=$false;Fails=$true;Events='pause,infra,stop-owned-profile,load,resume'},
+        @{Enabled=$true;Busy=$true;Foreign=$false;Fails=$true;Events='pause,infra,resume'},
         @{Enabled=$false;FailLoad=$false;Foreign=$false;Fails=$false;Events='infra,stop-owned-profile,load'},
         @{Enabled=$true;FailLoad=$false;Foreign=$true;Fails=$true;Events=''}
     )) {
@@ -214,7 +220,12 @@ if ($RuntimeOnly) {
         [pscustomobject]@{Index=1;Name='GPU larger';MemoryMiB=24576}
     )
     $profile = Get-StrataHardwareProfile -RamGiB 63.6 -Gpus $gpuSet
-    if ($profile.GpuIndex -ne 1 -or $profile.ResidentBudgetGiB -ne 40) { throw 'Wrong GPU or RAM budget selected.' }
+    if ($profile.GpuIndex -ne 1 -or $profile.ResidentBudgetGiB -ne 28) { throw 'Wrong GPU or RAM budget selected.' }
+    foreach ($case in @(@(60,28,1),@(64,28,1),@(65,28,1),@(79.5,42,1),@(95.5,48,2),@(128,48,2))) {
+        $hw = Get-StrataHardwareProfile $case[0] $gpuSet
+        if ($hw.ResidentBudgetGiB -ne $case[1] -or $hw.ConversationCacheSlots -ne $case[2] -or
+            $hw.VramReserveMiB -ne 2048) { throw "Incorrect memory profile at $($case[0]) GiB." }
+    }
     $largeProfile = Get-StrataHardwareProfile -RamGiB 127.5 -Gpus $gpuSet
     if ($largeProfile.ResidentBudgetGiB -ne 48) { throw 'Expert RAM budget must adapt on larger PCs.' }
     foreach ($case in @(@{RamGiB=32;Gpus=$gpuSet}, @{RamGiB=64;Gpus=@($gpuSet[0])}, @{RamGiB=64;Gpus=$gpuSet;Architecture='ARM64'})) {
@@ -262,8 +273,18 @@ if ($RuntimeOnly) {
         }
         $launch = {
             $global:LASTEXITCODE = 0
+            $extra = @{}
+            for ($i = 0; $i -lt $args.Count - 1; $i++) {
+                if ($args[$i] -eq '--set') {
+                    $key,$value = $args[$i+1] -split '=',2
+                    $key = if ($key -like 'STRATA_*') { $key } else { '--' + $key }
+                    if ($extra.ContainsKey($key)) { throw "Duplicate flag $key." }
+                    $extra[$key] = $value
+                }
+            }
             if ($args -contains '--plan') {
-                return (@{ok=$true;plan=@{model=@{own_files=$true};settings=@{model_path=$fixtureFirst;context=131072;kv='q4_0';mtp='off';drafting='off';extra=$state.extra};download=@{gb=0;parts=@();engine_usable=$true}}} | ConvertTo-Json -Depth 8 -Compress)
+                if ($args -contains '--preset') { $extra = $state.extra }
+                return (@{ok=$true;plan=@{model=@{own_files=$true};settings=@{model_path=$fixtureFirst;context=131072;kv='q4_0';mtp='off';drafting='off';extra=$extra;gpus=@(1)};download=@{gb=0;parts=@();engine_usable=$true}}} | ConvertTo-Json -Depth 8 -Compress)
             }
             $flag = [array]::IndexOf($args,'--model-path')
             if ($flag -lt 0 -or $args[$flag+1] -ne $fixtureFirst) { throw 'A stock or missing model path reached Strata.' }
@@ -271,10 +292,7 @@ if ($RuntimeOnly) {
                 $i = [array]::IndexOf($args,$entry[0])
                 if ($i -lt 0 -or $args[$i+1] -ne $entry[1]) { throw "Wrong launch option $($entry[0])" }
             }
-            $state.extra = @{}
-            for ($i = 0; $i -lt $args.Count - 1; $i++) {
-                if ($args[$i] -eq '--set') { $key,$value = $args[$i+1] -split '=',2; $state.extra['--' + $key] = $value }
-            }
+            $state.extra = $extra
             if ($args -notcontains 'conversation-cache-min-tokens=1024') { throw 'Small conversation cache missing.' }
             $state.online=$true; $state.calls++
         }
@@ -285,7 +303,69 @@ if ($RuntimeOnly) {
         $state.online = $false
         $laptop = Get-StrataHardwareProfile 63.6 @(@{Index=1; Name='NVIDIA GeForce RTX 4090 Laptop GPU'; MemoryMiB=16376}) 'AMD64' 'Intel Core i9-13950HX'
         Install-StrataAbliterated $launch $stage $laptop $dataRoot $customModels
-        if ($state.extra.'--resident-budget-gib' -ne 36 -or $state.extra.'--prefill' -ne 8192 -or $state.extra.'--pcie-frac' -ne '0') { throw 'Missing laptop tuning.' }
+        if ($state.extra.'--resident-budget-gib' -ne 28 -or $state.extra.ContainsKey('--prefill') -or
+            $state.extra.'--vram-reserve-mib' -ne 2048 -or $state.extra.'--conversation-cache-mib' -ne 2048 -or
+            $state.extra.'--conversation-cache-slots' -ne 1 -or $state.extra.'--pcie-frac' -ne '0') { throw 'Missing laptop tuning.' }
+        $state.extra.'--vram-reserve-mib' = '3072'
+        Install-StrataAbliterated $launch $stage $laptop $dataRoot $customModels
+        if ($state.calls -ne 2) { throw 'A larger saved reserve must be kept.' }
+        $legacy = $state.extra.Clone()
+        $legacy.'--resident-budget-gib' = '36'
+        $legacy.'--prefill' = '8192'
+        $legacy.'--conversation-cache-mib' = '2560'
+        $legacy.'--conversation-cache-slots' = '2'
+        $legacy.'--vram-reserve-mib' = '1280'
+        $saved = @{model='IQ3_S';model_path=$fixtureFirst;port=8080;context=131072;kv='q4_0';mtp='off';drafting='off';extra=$legacy}
+        $plan = @{ok=$true;plan=@{settings=$saved;model=@{own_files=$true};download=@{gb=0;parts=@();engine_usable=$true}}}
+        function Read-StrataHardwareProfile { $laptop }
+        $upgrade = @(Get-StrataFlashUpgrade $plan)
+        foreach ($setting in @('resident-budget-gib=28','prefill=auto','conversation-cache-mib=2048','conversation-cache-slots=1','vram-reserve-mib=2048')) {
+            if ($upgrade -notcontains $setting) { throw "Missing legacy upgrade $setting." }
+        }
+        foreach ($option in @('--prefill','--vram-reserve-mib','--conversation-cache-slots','--conversation-cache-mib')) {
+            $one = $state.extra.Clone()
+            $one.'--vram-reserve-mib' = '2048'
+            $one[$option] = $legacy[$option]
+            if (Test-StrataFlashTuning @{extra=$one} (Get-StrataFlashTuning $laptop)) { throw "Ignored stale $option." }
+        }
+        $saved.extra = $legacy.Clone()
+        $saved.extra.'--prefill' = '4096'
+        if (@(Get-StrataFlashUpgrade $plan).Count) { throw 'Custom prefill must be left alone.' }
+        $saved.extra = $legacy.Clone()
+        $saved.model_path = 'another-model.gguf'
+        if (@(Get-StrataFlashUpgrade $plan).Count) { throw 'Foreign weights must be left alone.' }
+        $saved.model_path = $fixtureFirst
+        $saved.gpus = @(0)
+        if (@(Get-StrataFlashUpgrade $plan).Count) { throw 'A different GPU must be left alone.' }
+        $saved.gpus = @(1)
+        $starts = @{count=0; dropped=$true; saves=0}
+        $cold = {
+            $global:LASTEXITCODE = 0
+            $next = $plan | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+            for ($i=0; $i -lt $args.Count; $i++) {
+                if ($args[$i] -ne '--set') { continue }
+                $key,$value = $args[$i+1] -split '=',2
+                if ($starts.dropped -and $key -eq 'prefill') { continue }
+                $flag = '--' + $key
+                $next.plan.settings.extra.$flag = $value
+            }
+            if ($args -contains '--plan') { return ($next | ConvertTo-Json -Depth 8 -Compress) }
+            if ($args -contains '--save-preset') {
+                $starts.saves++
+                $saved.extra = $next.plan.settings.extra
+            }
+            $starts.count++
+        }
+        $failed = $false
+        try { Start-StrataSavedPreset $cold $plan } catch { $failed = $_.Exception.Message -like '*ignored --prefill*' }
+        if (-not $failed -or $starts.count) { throw 'Ignored flags must fail before saving the preset.' }
+        $starts.dropped = $false
+        Start-StrataSavedPreset $cold $plan
+        Start-StrataSavedPreset $cold $plan
+        if ($starts.saves -ne 1 -or $starts.count -ne 2 -or -not (Test-StrataFlashTuning $saved (Get-StrataFlashTuning $laptop))) {
+            throw 'A second startup must reuse the upgraded preset.'
+        }
+        Write-Host 'PASS: SC117 memory tiers, safe legacy upgrade, repeat startup and custom settings.'
         $state.online=$false; $state.wrong=$true
         $failed=$false
         try { Install-StrataAbliterated $launch $stage $largeProfile $dataRoot $customModels } catch { $failed=$_.Exception.Message -like '*verified baked weights*' }

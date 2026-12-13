@@ -1,3 +1,75 @@
+function Get-StrataFlashTuning($Hardware) {
+    $tuning = [ordered]@{
+        'resident-budget-gib' = $Hardware.ResidentBudgetGiB
+        'vram-reserve-mib' = $Hardware.VramReserveMiB
+        'conversation-cache-mib' = $Hardware.ConversationCacheMiB
+        'conversation-cache-slots' = $Hardware.ConversationCacheSlots
+        'conversation-cache-min-tokens' = 1024
+    }
+    if ($Hardware.GpuName -match 'RTX 4090 Laptop GPU' -and $Hardware.CpuName -match 'i9-13950HX' -and
+        $Hardware.RamGiB -le 65) { $tuning['pcie-frac'] = 0 }
+    return $tuning
+}
+
+function Test-StrataFlashTuning($Settings, $Tuning) {
+    if ($Settings.extra.'--prefill' -and $Settings.extra.'--prefill' -ne 'auto') { return $false }
+    foreach ($entry in $Tuning.GetEnumerator()) {
+        $flag = '--' + $entry.Key
+        $value = 0.0
+        if (-not [double]::TryParse([string]$Settings.extra.$flag, [Globalization.NumberStyles]::Float,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$value) -or $value -ne $entry.Value) { return $false }
+    }
+    return $true
+}
+
+# Only upgrade the old OllamaForge SC117 defaults on cold start. Let Strata
+# merge the changed flags so paths, device selection and other options survive.
+function Get-StrataFlashUpgrade($Plan) {
+    $s = $Plan.plan.settings
+    $e = $s.extra
+    if (-not $Plan.plan.model.own_files -or $s.model -ne 'IQ3_S' -or $s.context -ne 131072 -or
+        $s.port -ne 8080 -or $s.kv -ne 'q4_0' -or $s.mtp -ne 'off' -or $s.drafting -ne 'off' -or
+        [IO.Path]::GetFileName($s.model_path) -ne 'Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf' -or
+        $e.STRATA_PIN_BY_NEED -ne '1' -or $e.STRATA_IQ3S_MT1 -ne '1' -or $e.'--adapt-async' -ne '1' -or
+        $e.'--conversation-cache-min-tokens' -ne '1024' -or $e.'--conversation-cache-slots' -ne '2' -or
+        $e.'--conversation-cache-mib' -ne '2560' -or $e.'--vram-reserve-mib' -notin @('1280','2048')) { return }
+    $oldLaptop = $e.'--resident-budget-gib' -eq '36' -and $e.'--prefill' -eq '8192' -and $e.'--pcie-frac' -eq '0'
+    if (-not $oldLaptop -and $e.'--prefill') { return }
+    $hardware = Read-StrataHardwareProfile
+    if ($null -ne $s.gpus -and (@($s.gpus).Count -ne 1 -or $s.gpus[0] -ne $hardware.GpuIndex)) { return }
+    $oldBudget = [int][math]::Min(48, [math]::Floor($hardware.RamGiB - 23))
+    if (-not $oldLaptop -and $e.'--resident-budget-gib' -ne [string]$oldBudget) { return }
+    $tuning = Get-StrataFlashTuning $hardware
+    if ($oldLaptop) { $tuning['prefill'] = 'auto' }
+    foreach ($entry in $tuning.GetEnumerator()) {
+        $flag = '--' + $entry.Key
+        if ($e.$flag -ne [string]$entry.Value) { '--set'; "$($entry.Key)=$($entry.Value)" }
+    }
+}
+
+function Start-StrataSavedPreset($Terminal, $Plan) {
+    Assert-OllamaForgeStrataPlanReady $Plan
+    $preset = 'Codex IQ3_S 128K'
+    $upgrade = @(Get-StrataFlashUpgrade $Plan)
+    if ($upgrade.Count) {
+        $upgrade += @('--save-preset',$preset)
+        $preview = (& $Terminal launch --preset $preset @upgrade --plan --no-tui --output json | Out-String) | ConvertFrom-Json
+        if ($LASTEXITCODE -or $preview.plan.settings.model_path -ne $Plan.plan.settings.model_path -or
+            $preview.plan.settings.context -ne 131072) {
+            throw 'Strata could not validate the memory upgrade for the saved weights.'
+        }
+        Assert-OllamaForgeStrataPlanReady $preview
+        for ($i = 0; $i -lt $upgrade.Count - 2; $i += 2) {
+            $key, $value = $upgrade[$i+1] -split '=', 2
+            $flag = '--' + $key
+            if ($preview.plan.settings.extra.$flag -ne $value) { throw "Strata ignored $flag in the upgrade plan." }
+        }
+        Write-Host 'Upgrading the saved SC117 memory settings for this computer.'
+    }
+    & $Terminal launch --preset $preset @upgrade --yes --no-tui
+    if ($LASTEXITCODE -ne 0) { throw "Strata startup failed: $LASTEXITCODE" }
+}
+
 # Install the baked SC117 checkpoint under the stable API model ID used by clients.
 function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDirectory, [string]$ModelDirectory) {
     $preset = 'Codex IQ3_S 128K'
@@ -36,21 +108,12 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
                 if ($sources[$i].name -ne $weights[$i].Name -or $sources[$i].size -ne $weights[$i].Length) { throw "Pack source mismatch in $pack" }
             }
         }
-        $tuning = [ordered]@{'resident-budget-gib'=$Hardware.ResidentBudgetGiB; 'conversation-cache-min-tokens'=1024}
-        if ($Hardware.GpuName -match 'RTX 4090 Laptop GPU' -and $Hardware.CpuName -match 'i9-13950HX' -and
-            $Hardware.RamGiB -ge 60 -and $Hardware.RamGiB -le 65) {
-            $tuning['resident-budget-gib'] = 36
-            $tuning['prefill'] = 8192
-            $tuning['pcie-frac'] = 0
-        }
+        $tuning = Get-StrataFlashTuning $Hardware
         $launch = @('launch','--family','qwen','--model','iq3_s','--model-path',$first,'--data-dir',$runtime,
             '--context','128k','--kv','q4_0','--mtp','off','--drafting','off','--vision','cpu','--parallel','1',
             '--access','local','--port','8080','--gpu',[string]$Hardware.GpuIndex,
-            '--set',"vram-reserve-mib=$($Hardware.VramReserveMiB)",
             '--set','adapt-async=1','--set','STRATA_PIN_BY_NEED=1','--set','STRATA_IQ3S_MT1=1',
-            '--set','conversation-cache-slots=2','--set','conversation-cache-mib=2560',
             '--save-preset',$preset,'--yes','--no-tui')
-        foreach ($entry in $tuning.GetEnumerator()) { $launch += @('--set', "$($entry.Key)=$($entry.Value)") }
         $health = $null
         try { $health = Invoke-RestMethod "$endpoint/health" -TimeoutSec 3 } catch { }
         if ($health) {
@@ -60,20 +123,12 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
             if ($LASTEXITCODE) { throw 'Port 8080 is occupied and this checkout has no matching saved preset.' }
             $savedPlan = ($savedJson | Out-String) | ConvertFrom-Json
             $s = $savedPlan.plan.settings
-            $tuningMatches = $true
-            foreach ($entry in $tuning.GetEnumerator()) {
-                $flag = '--' + $entry.Key
-                $value = 0.0
-                if (-not [double]::TryParse([string]$s.extra.$flag, [Globalization.NumberStyles]::Float,
-                    [Globalization.CultureInfo]::InvariantCulture, [ref]$value) -or $value -ne $entry.Value) { $tuningMatches = $false }
-            }
-            # Preserve an existing reserve tuned on this GPU when adopting the
-            # already-serving baked weights into an explicit own-files preset.
+            # Keep a larger reserve on the same GPU, never the old 1280 MiB.
             if ($props.model_path -eq $first -and ($s.gpus -contains $Hardware.GpuIndex -or
-                (-not $s.gpus -and $Hardware.GpuIndex -eq 0)) -and $s.extra.'--vram-reserve-mib' -match '^\d+$') {
-                $index = [Array]::IndexOf($launch, "vram-reserve-mib=$($Hardware.VramReserveMiB)")
-                $launch[$index] = "vram-reserve-mib=$($s.extra.'--vram-reserve-mib')"
+                ($null -eq $s.gpus -and $Hardware.GpuIndex -eq 0)) -and $s.extra.'--vram-reserve-mib' -match '^\d+$') {
+                $tuning['vram-reserve-mib'] = [math]::Max([int]$Hardware.VramReserveMiB, [int]$s.extra.'--vram-reserve-mib')
             }
+            $tuningMatches = Test-StrataFlashTuning $s $tuning
             if ($tuningMatches -and $health.service -eq 'strata' -and $health.model -eq $model -and $props.model_path -eq $first -and
                 $metrics.engine.context -eq 131072 -and $metrics.engine.kv -eq 'q4_0' -and $metrics.engine.drafting -eq 'off' -and
                 $metrics.engine.cvec -in @($null,0,'off','none') -and $s.model_path -eq $first -and
@@ -97,8 +152,10 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
             $presetFile = Join-Path $presetDir 'codex-iq3_s-128k.json'
             $presetBytes = [IO.File]::ReadAllBytes($presetFile)
         }
+        foreach ($entry in $tuning.GetEnumerator()) { $launch += @('--set', "$($entry.Key)=$($entry.Value)") }
         $plan = ((& $Terminal @launch --plan --output json) | Out-String) | ConvertFrom-Json
-        if ($LASTEXITCODE -or -not $plan.ok -or $plan.plan.settings.model_path -ne $first -or -not $plan.plan.model.own_files) {
+        if ($LASTEXITCODE -or -not $plan.ok -or $plan.plan.settings.model_path -ne $first -or -not $plan.plan.model.own_files -or
+            -not (Test-StrataFlashTuning $plan.plan.settings $tuning)) {
             throw 'Installed Strata Terminal cannot plan this local GGUF deployment.'
         }
         if ($task -and $task.State -eq 'Running') { Stop-ScheduledTask -TaskName $taskName; $resume = $true }

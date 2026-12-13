@@ -66,10 +66,8 @@ if ($Install) {
     if (-not $strata) { throw 'Strata is missing. Run npm run download:strata once.' }
     $planText = (& $strata launch --preset 'Codex IQ3_S 128K' --plan --no-tui --output json | Out-String)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect the saved Strata preset before startup.' }
-    $plan = $planText | ConvertFrom-Json
-    Assert-OllamaForgeStrataPlanReady $plan
-    & $strata launch --preset 'Codex IQ3_S 128K' --yes --no-tui
-    if ($LASTEXITCODE -ne 0) { throw "Strata startup failed: $LASTEXITCODE" }
+    . (Join-Path $PSScriptRoot 'Strata-Abliterated.ps1')
+    Start-StrataSavedPreset $strata ($planText | ConvertFrom-Json)
 }
 if (-not $InfrastructureOnly -and -not (Test-Strata)) { throw 'Start the Strata Codex IQ3_S 128K preset first, or run npm run download:strata to install it.' }
 if ($CheckRuntimePaths) {

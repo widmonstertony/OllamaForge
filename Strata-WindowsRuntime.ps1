@@ -198,14 +198,19 @@ function Get-StrataHardwareProfile([double]$RamGiB, [object[]]$Gpus, [string]$Ar
     if ($RamGiB -lt 60) { throw 'The IQ3_S 125B preset requires a 64GB-class RAM system. Use npm run setup with a smaller installed Ollama model on this PC.' }
     $gpu = $Gpus | Where-Object { $_.MemoryMiB -ge 11264 } | Sort-Object MemoryMiB -Descending | Select-Object -First 1
     if (-not $gpu) { throw 'The IQ3_S 128K preset requires a supported NVIDIA GPU with at least 12GB VRAM. Use npm run setup for other GPUs.' }
+    # The expert pool is only part of the engine's commit. Leave space for
+    # long prompts, CUDA allocations, Windows and the browser on 64 GB hosts.
+    $budget = [int][math]::Min(48, [math]::Max(28, [math]::Floor($RamGiB - 37)))
     return [pscustomobject]@{
         RamGiB = $RamGiB
         GpuIndex = [int]$gpu.Index
         GpuName = [string]$gpu.Name
         CpuName = $CpuName
         VramMiB = [int]$gpu.MemoryMiB
-        ResidentBudgetGiB = [int][math]::Min(48, [math]::Floor($RamGiB - 23))
+        ResidentBudgetGiB = $budget
         VramReserveMiB = 2048
+        ConversationCacheMiB = if ($budget -lt 48) { 2048 } else { 2560 }
+        ConversationCacheSlots = if ($budget -lt 48) { 1 } else { 2 }
     }
 }
 
