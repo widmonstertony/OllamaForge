@@ -9,6 +9,7 @@ import { atomicWrite } from '../ollama-chatgpt-hybrid.mjs';
 import { connect, resolveCodexExecutable } from '../connect.mjs';
 import { localCodexLaunch, restoreNativeCodex } from './native-codex.mjs';
 import { findCodexApplicationName } from './install-direct-shortcut.mjs';
+import { metalNodePath } from './install-metal-shortcuts.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const configDir = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -30,8 +31,7 @@ const launchAgentsDir = path.join(os.homedir(), 'Library', 'LaunchAgents');
 const metalPlist = path.join(launchAgentsDir, `${metalLabel}.plist`);
 const adapterPlist = path.join(launchAgentsDir, `${adapterLabel}.plist`);
 const gatewayPlist = path.join(launchAgentsDir, `${gatewayLabel}.plist`);
-const nodeExecutable = ['/usr/local/bin/node', '/opt/homebrew/bin/node', process.execPath]
-  .find(candidate => fs.existsSync(candidate));
+const nodeExecutable = metalNodePath();
 
 function xml(value) {
   return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;')

@@ -37,10 +37,26 @@ try {
     reasoningEffort: 'high',
   });
 
+  if (process.platform !== 'win32') {
+    const current = path.join(work, 'Cellar Node');
+    const other = path.join(work, 'other-node');
+    const stable = path.join(work, 'node');
+    fs.writeFileSync(current, '');
+    fs.writeFileSync(other, '');
+    fs.symlinkSync(current, stable);
+    assert.equal(shortcuts.metalNodePath(current, [other, stable]), stable);
+    fs.unlinkSync(stable);
+    fs.symlinkSync(path.join(work, 'missing'), stable);
+    assert.equal(shortcuts.metalNodePath(current, [other, stable]), current);
+  }
+
   const installed = shortcuts.installMetalShortcuts(work);
   assert.equal(installed.length, 2);
   const local = fs.readFileSync(path.join(work, '本地 Codex.command'), 'utf8');
   const cloud = fs.readFileSync(path.join(work, '云端 Codex.command'), 'utf8');
+  for (const shortcut of [local, cloud]) {
+    assert.ok(shortcut.includes(shortcuts.metalNodePath().replaceAll("'", `'"'"'`)));
+  }
   assert.match(local, /metal-codex\.mjs' local/);
   assert.match(cloud, /metal-codex\.mjs' cloud/);
   assert.doesNotMatch(local, /display dialog|yes/i);

@@ -11,8 +11,22 @@ function shellQuote(value) {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+// Homebrew replaces versioned Cellar paths on upgrade. Use its stable link
+// only when it points to this Node, since Intel and ARM installs can coexist.
+export function metalNodePath(executable = process.execPath, candidates = ['/usr/local/bin/node', '/opt/homebrew/bin/node']) {
+  const current = fs.realpathSync(executable);
+  for (const candidate of candidates) {
+    try {
+      if (fs.realpathSync(candidate) === current) return candidate;
+    } catch {
+      // Missing or dangling Homebrew link.
+    }
+  }
+  return executable;
+}
+
 function shortcut(command) {
-  const node = process.execPath;
+  const node = metalNodePath();
   return `#!/bin/zsh\nset -u\nexport PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"\n${shellQuote(node)} ${shellQuote(launcher)} ${command} --launch\nresult=$?\nif (( result != 0 )); then\n  printf '\\n切换失败。按回车关闭窗口…'\n  read -r answer\nfi\nexit "$result"\n`;
 }
 
