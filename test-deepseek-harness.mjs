@@ -1,10 +1,110 @@
 import assert from 'node:assert/strict';
-import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConnection, buildHarnessPatch, auditControlEvents, withDefaultHarnessLocale } from './deepseek-harness.mjs';
+import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConnection, buildHarnessPatch, auditControlEvents, withDefaultHarnessLocale, withoutTurnOverlay } from './deepseek-harness.mjs';
 import { projectNativeResult } from './deepseek-native-provider.mjs';
 import { selectTools, toolPresentation } from './deepseek-strata-tools.mjs';
 import { createRestartHandler } from './deepseek-restart-guard.mjs';
 import { decodeWriteArguments, encodeWriteSchema, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 import { selectMacHarnessModel } from './macos/ollama-harness.mjs';
+import { apply as applyShellLoopGuard, isShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
+
+const hooks = {};
+let shellGuard;
+let cwd = '/project';
+applyShellLoopGuard({
+  on: (event, listener) => { hooks[event] = listener; },
+  tools: { guard: callback => { shellGuard = callback; } },
+  workingDirectory: { get: () => cwd },
+});
+const localAgent = { options: { provider: 'ollamaforge-local' }, session: { id: 'local-test' } };
+const cloudAgent = { options: { provider: 'cloud' } };
+let signal = new AbortController().signal;
+const enter = (turn, agent = localAgent) =>
+  hooks['agent/pre-step']({ agent, turn, signal }, () => ({ kind: 'enter', messages: [] }));
+const commandExec = (command = 'cat status', agent = localAgent, options = {}) =>
+  ({ agent, name: 'bash', arguments: { command, ...options } });
+const schemas = () => hooks['system-prompt/assemble']({}, { agent: localAgent, signal }, () => ({ tools: [{ name: 'bash' }] }));
+function observe(command = 'cat status', text = 'ready', agent = localAgent, options = {}) {
+  hooks['tools/result'](commandExec(command, agent, options), {
+    isError: false,
+    value: { kind: 'foreground', cwd, exitCode: 0, stdout: { text }, stderr: { text: '' } },
+  });
+}
+assert.equal((await enter(1)).kind, 'enter');
+for (let index = 0; index < 3; index++) {
+  observe('cat status', 'ready', localAgent, { description: String(index) });
+  observe('ls');
+  assert.deepEqual((await enter(1)).messages, []);
+}
+observe();
+assert.match((await enter(1)).messages[0].content[0].text, /different next action/);
+assert.equal((await schemas()).tools.length, 1);
+assert.equal(shellGuard(commandExec('ls')), undefined, 'A different approach can run in the same turn.');
+assert.equal(shellGuard(commandExec('cat status', localAgent, { workdir: 4 })), undefined, 'Invalid arguments reach the normal tool validation.');
+cwd = '/other-project';
+assert.equal(shellGuard(commandExec()), undefined, 'A different working directory is a different command target.');
+cwd = '/project';
+assert.match(shellGuard(commandExec()), /different next action/);
+assert.equal((await schemas()).tools.length, 1, 'One denied retry still allows recovery.');
+assert.match(shellGuard(commandExec()), /Finish with a text summary/);
+assert.equal((await schemas()).tools.length, 0);
+assert.match((await enter(1)).messages[0].content[0].text, /Finish with a text reply/);
+assert.ok(isShellLoopWrapUp(signal));
+async function* modelStream() {
+  yield { type: 'block-end', index: 0, block: { type: 'text', text: 'I will run the command now.' } };
+  yield { type: 'block-end', index: 0, block: { type: 'tool-call', name: 'bash' } };
+  yield { type: 'finish', reason: { kind: 'tool-calls' } };
+}
+const wrapped = await Array.fromAsync(hooks['llm/stream']({ sessionId: localAgent.session.id, signal }, modelStream));
+assert.match(wrapped.find(chunk => chunk.type === 'text-delta').text, /本轮已停止执行工具/);
+assert.deepEqual(wrapped.at(-1), { type: 'finish', reason: { kind: 'stop' } });
+assert.ok(wrapped.every(chunk => chunk.block?.type !== 'tool-call'));
+hooks['agent/inbox/claimed']({ agent: localAgent, message: { source: { kind: 'user' } } });
+assert.equal(isShellLoopWrapUp(signal), false);
+assert.equal((await schemas()).tools.length, 1);
+assert.deepEqual((await enter(1)).messages, []);
+for (let index = 0; index < 3; index++) observe();
+observe('cat status', 'changed');
+observe();
+assert.deepEqual((await enter(1)).messages, [], 'A changed outcome resets the count for that command.');
+signal = new AbortController().signal;
+assert.deepEqual((await enter(2)).messages, []);
+for (let index = 0; index < 8; index++) observe('cat status', 'ready', localAgent, { run_in_background: true });
+assert.deepEqual((await enter(2)).messages, [], 'Background launches are outside the foreground loop check.');
+for (let index = 0; index < 3; index++) observe();
+assert.deepEqual((await enter(2)).messages, [], 'A new turn starts with an empty repeat history.');
+assert.deepEqual((await enter(1, cloudAgent)).messages, []);
+for (let index = 0; index < 5; index++) observe('cat status', 'ready', cloudAgent);
+assert.deepEqual((await enter(1, cloudAgent)).messages, [], 'The guard is limited to the local provider.');
+
+const codingPrompt = agent => hooks['system-prompt/assemble']({}, { agent, signal },
+  () => ({ tools: [{ name: 'edit' }], sections: [] }));
+assert.match((await codingPrompt(localAgent)).sections[0].text, /verify the requested behavior/);
+assert.deepEqual((await codingPrompt(cloudAgent)).sections, []);
+const check = commandExec('npm test');
+const failedCheck = (text = 'failed') => hooks['tools/result'](check, { isError: false,
+  value: { kind: 'foreground', cwd, exitCode: 1, stdout: { text: '' }, stderr: { text } } });
+const mutation = (name, before, after) => hooks['tools/result']({ name, agent: localAgent },
+  { isError: false, value: { before, after } });
+for (const [turn, tool] of [[3, 'edit'], [4, 'write']]) {
+  await enter(turn);
+  failedCheck('first failure');
+  failedCheck();
+  assert.deepEqual((await enter(turn)).messages, [], 'A changed failure is new evidence.');
+  failedCheck();
+  assert.match((await enter(turn)).messages[0].content[0].text, /verify the fix/);
+  mutation('write', 'same', 'same');
+  hooks['tools/result']({ name: 'edit', agent: localAgent }, { isError: true, error: { message: 'not found' } });
+  const denial = shellGuard(check);
+  assert.match(denial, /different next action/, 'No-op and failed writes do not unlock retries.');
+  hooks['tools/result'](check, { isError: true, error: { message: denial } });
+  assert.equal(shellGuard({ name: tool, agent: localAgent }), undefined);
+  mutation(tool, tool === 'write' ? null : 'before', 'after');
+  assert.equal(shellGuard(check), undefined, 'A real change permits the same verification again.');
+  failedCheck();
+  assert.deepEqual((await enter(turn)).messages, [], 'A retry on new code starts a fresh count.');
+  observe('npm test', 'passed');
+  assert.deepEqual((await enter(turn)).messages, []);
+}
 
 let closedInitiators = 0;
 let busy = true;
@@ -46,6 +146,15 @@ assert.deepEqual(toolPresentation(session([]), catalog, new Set([names[4]])), [.
 assert.deepEqual(toolPresentation(session([]), catalog.slice(3), new Set()), catalog.slice(3), 'A preset that restricts discovery retains its own tools.');
 assert.deepEqual(selectTools(['cua_driver_native', 'chrome', 'github', 'unavailable'], names), [names[3], names[4], 'pwsh']);
 assert.deepEqual(selectTools(['chrome'], ['cua_driver_native__browser_click']), ['cua_driver_native__browser_click']);
+const temporaryChecks = { id: 'ollamaforge-turn-checks', name: new URL('./.runtime/turn-guard/turn-checks.mjs', import.meta.url).href };
+const temporaryCompaction = { id: 'ollamaforge-turn-compaction', name: new URL('./.runtime/turn-guard/turn-compaction.mjs', import.meta.url).href };
+const temporaryProgress = { id: 'ollamaforge-turn-progress', name: new URL('./.runtime/turn-guard/turn-progress.mjs', import.meta.url).href };
+const otherChecks = { insert: [{ ...temporaryChecks, name: 'another-plugin' }] };
+assert.equal(withoutTurnOverlay(englishPreference), englishPreference);
+assert.deepEqual(withoutTurnOverlay([...englishPreference, otherChecks, { insert: [temporaryChecks] }]), [...englishPreference, otherChecks]);
+assert.deepEqual(withoutTurnOverlay([...englishPreference, { insert: [temporaryChecks] }, { insert: [temporaryCompaction] }]), englishPreference);
+const otherProgress = { insert: [{ ...temporaryProgress, name: 'another-plugin' }] };
+assert.deepEqual(withoutTurnOverlay([otherProgress, { insert: [temporaryProgress] }]), [otherProgress]);
 
 assert.equal(parseHarnessArgs(['launch', '--port', '3081', '--no-open']).port, 3081);
 assert.equal(parseHarnessArgs(['launch', '--no-open']).noOpen, true);
@@ -94,8 +203,10 @@ await assert.rejects(() => discoverConnection({ ...reconnect, context: 262144 },
 const patch = buildHarnessPatch(strata);
 assert.equal(patch[3].config.modelPolicies[0].maxTokens, 2048);
 assert.equal(patch[3].config.modelPolicies[0].headroomTokens, 8192);
+assert.equal(patch[3].config.modelPolicies[0].thresholdRatio, 0.85);
 assert.equal(patch[3].config.modelPolicies[0].provider, 'ollamaforge-local');
-assert.equal(patch[2].insert.length, 4);
+assert.equal(patch[2].insert.length, 5);
+assert.ok(patch[2].insert.some(plugin => plugin.id === 'ollamaforge-shell-loop-guard'));
 const controls = buildHarnessPatch({ ...strata, toolProfile: 'local-controls' });
 const iq3 = { ...strata, model: 'qwen3.8-flash-next-iq3_s' };
 const detected = await discoverConnection({}, async () => ({ service: 'strata', model: iq3.model, max_context: 131072 }));
@@ -134,6 +245,7 @@ assert.equal(resolveHarnessOptions(parseHarnessArgs(['launch']), { browserMode: 
 const vision = await discoverConnection({}, async () => ({ service: 'strata', model: 'vision-iq3', max_context: 131072, images: true }));
 assert.deepEqual(buildHarnessPatch(vision)[0].config.providers['ollamaforge-local'].models[0].input, ['text', 'image']);
 assert.equal(patch[0].config.providers['ollamaforge-local'].models[0].input[0], 'text');
+assert.equal(patch[0].config.providers['ollamaforge-local'].models[0].maxTokens, 8192);
 assert.deepEqual(patch[0].config.providers['ollamaforge-local'].models[0].reasoningEfforts, { off: 'none', high: 'high' });
 assert.deepEqual(patch[1].config, { provider: 'ollamaforge-local', model: 'installed-iq3', reasoningEffort: 'off' });
 const stockWrite = { name: 'write', parameters: { type: 'object', required: ['file_path', 'content'],
@@ -154,6 +266,10 @@ assert.equal(decodeWriteArguments(originalWriteArguments), originalWriteArgument
 const qwen4Patch = buildHarnessPatch({ ...savedConnection, model: QWEN4_MODEL,
   modelDetails: { runner: 'mlx', quantization_level: 'int4' } });
 assert.equal(qwen4Patch[1].config.model, QWEN4_MODEL);
+const localQwen = qwen4Patch[0].config.providers['ollamaforge-local'].models[0];
+assert.equal(localQwen.maxTokens, 16384);
+assert.equal(localQwen.reasoningEfforts.medium, 'medium');
+assert.equal(qwen4Patch[3].config.modelPolicies[0].maxTokens, 8192);
 assert.match(qwen4Patch[0].config.providers['ollamaforge-local'].models[0].name, /MLX \+ MTP.*128K/);
 assert.ok(qwen4Patch[2].insert.some(plugin => plugin.id === 'ollamaforge-qwen4-tools'));
 const macModels = new Set([QWEN4_MODEL, 'qwen3.8:27b-dflash2-nvfp4']);
@@ -227,6 +343,16 @@ const mixedInputs = await discoverConnection({
 ] }));
 assert.deepEqual(buildHarnessPatch(mixedInputs)[0].config.providers['ollamaforge-local'].models.map(model => model.input),
   [['text'], ['text', 'image']], 'A vision fallback does not send screenshots to the text-only default.');
+const dflashBase = 'huihui-qwen3.8-27b-abliterated-mlx-dflash2-128k';
+const dflashPair = buildHarnessPatch({ ...savedConnection, model: dflashBase + ':latest', contextWindow: 131072,
+  additionalModels: [{ model: dflashBase + '-t02:latest', contextWindow: 131072 }] });
+const [regular, colder] = dflashPair[0].config.providers['ollamaforge-local'].models;
+assert.doesNotMatch(regular.name, /低温/);
+assert.match(colder.name, /低温 0\.2.*DFlash2.*128K/);
+assert.equal(dflashPair[1].config.model, regular.id);
+const [originalPolicy, colderPolicy] = dflashPair[3].config.modelPolicies;
+assert.deepEqual(colderPolicy, { ...originalPolicy, model: colder.id });
+assert.equal(originalPolicy.thresholdRatio, 0.8);
 await assert.rejects(() => discoverConnection({
   'base-url': 'http://localhost:9999/v1', model: 'short', context: 65536,
   'extra-model': 'missing', 'extra-context': 131072,

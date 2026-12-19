@@ -156,8 +156,10 @@ function harnessModelName(model) {
   const id = model.model.replace(/:latest$/, '');
   const details = model.modelDetails ?? {};
   let title = id;
-  if (/^huihui-qwen3\.8-27b-abliterated(?:-|$)/i.test(id)) title = 'Huihui Qwen 3.8 27B Abliterated';
-  else if (QWEN4_ABLITERATED.test(id)) title = 'Qwen4 35B A3B Abliterated';
+  if (/^huihui-qwen3\.8-27b-abliterated(?:-|$)/i.test(id)) {
+    title = 'Huihui Qwen 3.8 27B Abliterated';
+    if (id.endsWith('-dflash2-128k-t02')) title += ' · 低温 0.2';
+  } else if (QWEN4_ABLITERATED.test(id)) title = 'Qwen4 35B A3B Abliterated';
   else if (/^qwen3\.8(?:-codex(?:-|$)|:27b(?:-|$))/i.test(id)) title = 'Qwen 3.8 27B';
   else if (/^qwen3\.5(?:-codex-fast(?:-|$)|:9b(?:-|$))/i.test(id)) title = 'Qwen 3.5 9B';
   if (title === id && !model.modelDetails) return `${id} (local)`;
@@ -174,11 +176,12 @@ export function buildHarnessPatch(connection) {
   validateLocalURL(connection.baseURL);
   const models = [connection, ...(connection.additionalModels ?? [])];
   const controls = connection.toolProfile === 'local-controls' ? [{ id: 'ollamaforge-local-controls', name: pathToFileURL(path.join(ROOT, 'deepseek-local-tools.mjs')).href }] : [];
-  const qwen4Ollama = connection.baseURL === 'http://127.0.0.1:11434/v1' && connection.api === 'openai-responses';
-  const qwen4Tools = qwen4Ollama && models.some(model => QWEN4_ABLITERATED.test(model.model));
+  const ollamaResponses = connection.baseURL === 'http://127.0.0.1:11434/v1' && connection.api === 'openai-responses';
+  const qwen4Tools = ollamaResponses && models.some(model => QWEN4_ABLITERATED.test(model.model));
   const nativeBrowser = connection.browserMode === 'native';
   const compact = isCompact(connection.baseURL, connection.model);
   const usesCompactBudget = model => isCompact(connection.baseURL, model.model);
+  const extendedOutput = model => usesCompactBudget(model) || (ollamaResponses && model.contextWindow >= 131072);
   const strata = compact || connection.baseURL === 'http://127.0.0.1:8080/v1';
   const strataTools = (compact || (strata && connection.model === 'qwen3.8-flash-next-iq3_s')) && !controls.length;
   return [
@@ -192,11 +195,11 @@ export function buildHarnessPatch(connection) {
       baseURL: connection.baseURL, streamIdleTimeoutMs: 600000,
       retryPolicy: { mode: 'normal', maxRetries: 1 },
       models: models.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
-        maxTokens: Math.min(usesCompactBudget(model) ? 16384 : 8192, Math.floor(model.contextWindow / 4)),
+        maxTokens: Math.min(extendedOutput(model) ? 16384 : 8192, Math.floor(model.contextWindow / 4)),
         input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
         reasoningEfforts: strata ? { off: 'none', high: 'high' }
-          : qwen4Ollama && QWEN4_ABLITERATED.test(model.model)
-            ? { off: 'none', low: 'low', high: 'high', xhigh: 'xhigh' } : false })),
+          : ollamaResponses && QWEN4_ABLITERATED.test(model.model)
+            ? { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' } : false })),
     } } } },
     { id: 'agent-default-model', config: { provider: 'ollamaforge-local', model: connection.model,
       ...(strata ? { reasoningEffort: 'off' } : {}) } },
@@ -211,14 +214,18 @@ export function buildHarnessPatch(connection) {
       ...(nativeBrowser ? [] : [
         { id: 'ollamaforge-chrome', name: '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp', config: { mode: 'launch', headless: false } },
       ]),
+      { id: 'ollamaforge-shell-loop-guard', name: pathToFileURL(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')).href },
     ] },
     ...(strataTools ? [{ id: 'session-title-llm', disabled: true }] : []),
     { id: 'compaction-basic', config: {
       modelPolicies: models.map(model => {
         const policy = localCompactionPolicy(model.contextWindow);
-        // Harness reserves completion tokens before applying this extra margin.
-        // Keep pressure close to the original 85% threshold at 128K.
-        if (usesCompactBudget(model)) policy.headroomTokens = Math.min(policy.headroomTokens, 4096);
+        // Keep the smaller summary budget on Strata, independent of the response limit.
+        if (strata) {
+          policy.thresholdRatio = 0.85;
+          policy.maxTokens = Math.min(2048, Math.floor(model.contextWindow / 32));
+          if (usesCompactBudget(model)) policy.headroomTokens = Math.min(policy.headroomTokens, 4096);
+        }
         return { provider: 'ollamaforge-local', model: model.model, ...policy };
       }),
     } },
@@ -290,6 +297,16 @@ export async function buildLaunchPatch(connection, { platform = process.platform
   return entries;
 }
 
+// The regular guard and compaction engine supersede the one-turn overlays at startup.
+export function withoutTurnOverlay(rows) {
+  const kept = rows.filter(row => {
+    const item = row?.insert?.length === 1 ? row.insert[0] : undefined;
+    return !['turn-checks', 'turn-compaction', 'turn-progress'].some(name => item?.id === 'ollamaforge-' + name &&
+      item.name === pathToFileURL(path.join(ROOT, '.runtime', 'turn-guard', name + '.mjs')).href);
+  });
+  return kept.length === rows.length ? rows : kept;
+}
+
 export async function connectHarness(options) {
   const connection = await discoverConnection(options);
   if (connection.baseURL === 'http://127.0.0.1:11434/v1') {
@@ -318,6 +335,7 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs'))).digest('hex');
   const settings = JSON.stringify({ ...connection, port: options.port, workspace, sourceHash }, null, 2) + '\n';
   if ((fs.existsSync(PATCH) && fs.readFileSync(PATCH, 'utf8') !== patch) ||
@@ -334,7 +352,7 @@ export async function connectHarness(options) {
   // deployment. Keep later language choices and all other Web preferences.
   const localeFile = path.join(HOME, 'profiles', 'web', 'cordis.patch.yml');
   const preferences = fs.existsSync(localeFile) ? yaml.load(fs.readFileSync(localeFile, 'utf8'), { schema }) ?? [] : [];
-  const localized = withDefaultHarnessLocale(preferences);
+  const localized = withoutTurnOverlay(withDefaultHarnessLocale(preferences));
   if (localized !== preferences) {
     fs.mkdirSync(path.dirname(localeFile), { recursive: true });
     fs.writeFileSync(localeFile, yaml.dump(localized, { schema, noRefs: true, lineWidth: -1 }));

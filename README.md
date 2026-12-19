@@ -399,13 +399,19 @@ registered in the Web UI. Runtime/test directories are rejected as default
 workspaces. Real headless checks use their own isolated Harness homes, so running
 tests cannot make a test folder become the user's project.
 
-Local compaction is sized to the selected model: at 128K it starts around 109K
-tokens, reserves 8K of headroom and limits a summary to 2K tokens. A failed summary
-is deferred until substantial new history arrives, rather than retried after
-every tool call. Near the hard context limit the task stops with its history
-preserved; the separate overflow-recovery attempt remains bounded. Codex's cloud
-connection settings are unchanged. The same budget applies to each Web preset's isolated
-compaction engine while preserving its tools and other customizations.
+For a 128K Ollama or Sushi model, compaction starts around 105K tokens,
+reserves 8K of headroom and allows up to 8K for a summary. Strata keeps its
+85% threshold and 2K summary cap. Full summaries have 3–7 minutes
+to produce the first token, depending on context size. Text and reasoning
+deltas reset a three-minute idle timer. The overall deadline is ten minutes.
+If the local deadline expires below hard capacity, work continues. After
+substantial context growth, the next automatic attempt uses a shorter transcript
+with a three-minute limit. Empty or truncated summaries can also retry with
+a shorter transcript within the remaining time. At hard capacity or after
+a failed short attempt, a bounded extractive checkpoint can preserve progress.
+Overflow recovery remains bounded. The same policy applies to each Web preset's isolated compaction
+engine while preserving its tools and other customizations. Codex's cloud
+connection settings are unchanged.
 
 `deepseek-recovery.mjs` provides a conservative recovery helper: it snapshots a
 valid session log, keeps source files, verifies copied files with SHA-256 and

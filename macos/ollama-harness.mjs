@@ -148,6 +148,12 @@ async function main() {
   ] : [];
   const additionalModels = previousModels.filter(entry => installed.has(entry.model) &&
     !models.some(selected => selected.model === entry.model));
+  // Offer the separately installed low-temperature variant without changing the default.
+  const dflash = optionalModels.get('--with-abliterated-dflash2');
+  const lowTemp = dflash.replace(':latest', '-t02:latest');
+  if (installed.has(lowTemp) && (requestedModels.has(dflash) || additionalModels.some(entry => entry.model === dflash))) {
+    requestedModels.add(lowTemp);
+  }
   for (const model of requestedModels) {
     if (!installed.has(model)) throw new Error(`Import ${model} in Ollama first.`);
     const info = await localJSON('/api/show', { model });
