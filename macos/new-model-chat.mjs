@@ -1,11 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import flash from './flash-next.json' with { type: 'json' };
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { connectCodex } from '../codex-app-server.mjs';
 
 const executable = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
 const choices = new Map([
+  ['flash', { model: flash.selector.id, provider: 'ollamaforge_local', title: flash.selector.name }],
+  ['qwen4', { model: 'qwen4-35b-a3b-abliterated-mlx-4bit-128k:latest', provider: 'ollamaforge_local', title: '本地 Qwen4 35B · MLX INT4 + MTP · 128K' }],
   ['astra', { model: 'gpt-6.3-astra', provider: 'openai', title: 'GPT-6.3 Astra' }],
   ['qwen', { model: 'qwen4-35b-a3b-4bit-abliterated', provider: 'ollamaforge_qwen', title: '本地千问 35B · 128K' }],
 ]);
@@ -18,10 +21,12 @@ async function verifyRoute(client, choice, cwd) {
     }
   } else {
     const local = config.model_providers?.[choice.provider];
-    if (local?.base_url !== 'http://127.0.0.1:3081/v1' ||
-        local.model_catalog_url !== 'http://127.0.0.1:3081/codex/models' ||
+    const sushi = choice.provider === 'ollamaforge_local';
+    const endpoint = sushi ? 'http://127.0.0.1:11441/v1' : 'http://127.0.0.1:3081/v1';
+    const catalog = sushi ? 'http://127.0.0.1:11440/models' : 'http://127.0.0.1:3081/codex/models';
+    if (local?.base_url !== endpoint || local.model_catalog_url !== catalog ||
         local.requires_openai_auth || local.env_key || local.auth || local.gateway_oauth) {
-      throw new Error('请检查千问提供商是否仍指向本机 3081 端口。');
+      throw new Error('请检查千问提供商是否仍指向 ' + endpoint);
     }
   }
   let cursor = null;
@@ -45,13 +50,13 @@ function verifyThread(thread, choice, cwd) {
 // with its original provider. No prompt or API credential is handled here.
 export async function newModelChat(key, cwd = process.cwd()) {
   const choice = choices.get(key);
-  if (!choice) throw new Error('请选择 astra 或 qwen。');
+  if (!choice) throw new Error('请选择 astra、qwen、qwen4 或 flash。');
   const options = { executable, experimentalApi: true, timeoutMs: 30000 };
   const client = await connectCodex(options);
   let threadId;
   try {
     await verifyRoute(client, choice, cwd);
-    const local = choice.provider === 'ollamaforge_qwen';
+    const local = choice.provider !== 'openai';
     const result = await client.request('thread/start', {
       cwd, model: choice.model, modelProvider: choice.provider,
       allowProviderModelFallback: false, ephemeral: false,

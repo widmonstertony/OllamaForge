@@ -266,6 +266,30 @@ export function withDefaultHarnessLocale(rows = []) {
   return locale ? rows.map(row => row === locale ? configured : row) : [...rows, configured];
 }
 
+// Opt in per checkout. Keep discovery and the saved default on Ollama so
+// an unavailable router cannot strand the next Harness launch.
+export async function buildLaunchPatch(connection, { platform = process.platform, read = json,
+  selectorFile = path.join(ROOT, '.runtime', 'flash-next', 'active-selector.json') } = {}) {
+  const entries = buildHarnessPatch(connection);
+  if (platform !== 'darwin' || connection.baseURL !== 'http://127.0.0.1:11434/v1'
+      || connection.api !== 'openai-responses' || !fs.existsSync(selectorFile)) return entries;
+  const local = 'http://127.0.0.1:11441';
+  const extra = JSON.parse(fs.readFileSync(selectorFile, 'utf8'));
+  const status = await read(local + '/health').catch(() => null);
+  if (status?.service !== 'ollamaforge-local' || status.flash !== extra.id
+      || status.context !== 131072 || extra.contextWindow !== status.context) return entries;
+  const provider = entries.find(row => row.id === 'llm-pi-ai').config.providers['ollamaforge-local'];
+  const listing = await read(local + '/v1/models').catch(() => null);
+  const available = new Set(listing?.data?.map(item => item.id));
+  if (!available.has(extra.id) || provider.models.some(m => !available.has(m.id) || m.id === extra.id)) return entries;
+  provider.baseURL = local + '/v1';
+  provider.models.push(extra);
+  entries.find(row => row.id === 'compaction-basic').config.modelPolicies.push({
+    provider: 'ollamaforge-local', model: extra.id, ...localCompactionPolicy(extra.contextWindow),
+  });
+  return entries;
+}
+
 export async function connectHarness(options) {
   const connection = await discoverConnection(options);
   if (connection.baseURL === 'http://127.0.0.1:11434/v1') {
@@ -285,7 +309,7 @@ export async function connectHarness(options) {
   const previous = fs.existsSync(SETTINGS) ? JSON.parse(fs.readFileSync(SETTINGS)) : {};
   const workspace = resolveProjectWorkspace(options.workspace ?? previous.workspace ?? ROOT);
   // JSON is valid YAML; no shared ~/.dsh profile, credential or Codex config is edited.
-  const patch = JSON.stringify(buildHarnessPatch(connection), null, 2) + '\n';
+  const patch = JSON.stringify(await buildLaunchPatch(connection), null, 2) + '\n';
   const sourceHash = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-compaction.mjs')))

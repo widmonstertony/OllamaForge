@@ -76,6 +76,45 @@ npm run launch:macos-harness -- --model qwen4-35b-a3b-abliterated-mlx-4bit-128k:
 原桌面快捷方式在下次启动时使用保存的模型。对这个 Ollama 模型，Harness 单独传递末尾的
 LF 或 CRLF，确保文件写入工具保留指定的换行。
 
+#### Apple Silicon 可选配置：Flash Next
+
+适用于统一内存至少 64 GiB、macOS 26.2 及以上、Python 3.11 及以上的 Mac。
+先按上文配好 Ollama Harness，再安装
+[Swift 1.5 Flash Next Abliterated 2.75bpw](https://huggingface.co/Karataete/Swift-1.5-Qwen3.8-Flash-Next-abliterated-Sushi-2.75bpw)
+和 [Sushi 1.11.1](https://github.com/beamivalice/sushi/releases/tag/v1.11.1)。
+使用前请查看模型许可及拒答行为的改动。首次安装建议预留 90 GiB 空间。
+权重约 81.22 GB，支持断点续传。安装程序按固定版本校验 67 个文件，
+复用 `~/.sushi/models` 下已有的文件，遇到校验失败会停止。
+
+```sh
+npm run setup:flash-next
+npm run launch:macos-harness
+npm run verify:flash-next   # 可选，仅离线校验权重
+```
+
+* DeepSeek 保留原来的 Ollama 默认模型，在列表中选择 Swift 1.5 Flash Next。
+  新增 Ollama 别名后可重跑安装命令刷新列表。重新连接时若路由服务离线，会沿用原来的 Ollama 配置。
+* 在 Codex 选择 **OllamaForge 本地** 后新建聊天，或执行 `npm run chat:flash-next`。
+  执行 `node macos/new-model-chat.mjs qwen4` 可新建本地 Qwen4 MLX 对话。
+  旧的 `qwen` 入口仍使用 3081。安装程序备份有改动的 Codex 配置，
+  只修改 `model_providers.ollamaforge_local`，保留云端自动发现和原有会话。
+  若列表尚未刷新，可等任务结束后重开 Codex。
+* 两个用户级 LaunchAgent 仅监听本机，11440 提供兼容版本参数的目录，
+  11441 串行处理本地请求。切入 Sushi 前释放受管的 Ollama 权重，
+  切回 Ollama 或空闲两分钟后关闭 Sushi（11442）。纯文本配置启用
+  MTP、131,072 token、8-bit KV、43 GiB 内存预算和 6 GiB 磁盘前缀缓存。
+  `~/.sushi/kv-cache` 可保留由输入计算出的中间结果，重启后也能复用。
+  淘汰缓存只会增加重算时间。仅发给 Sushi 的 Responses 请求会过滤托管网页搜索工具。
+  安装程序不调整系统内存限制。
+
+在一台 64 GB 的 M5 Max 上，关闭思考，预热后三次生成 256 token 代码，
+Flash Next 和 Qwen4 MLX 的中位速度分别是 104.5 和 112.7 token/s。
+约 128K 输入下两者都找回了标记，生成速度分别是 59.8 和 88.8 token/s。
+切回 Flash 并预热后，追问复用了 126,976 token，首字等待从首次的 98.9 秒降至 3.6 秒。
+具体表现取决于负载。
+
+#### 可选的 Huihui Qwen 3.8
+
 可选的 Huihui Qwen 3.8 27B Abliterated 使用 [MLX 4-bit affine 权重](https://huggingface.co/daguoagi/Huihui-Qwen3.8-27B-abliterated-MLX-4bit/tree/04e51e1be8e1388f38fff8ec567a6e3277769e76)。
 将权重和配置下载到 `mlx` 目录，并把下列 `Modelfile` 放在其上一级目录。
 

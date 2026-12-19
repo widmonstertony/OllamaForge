@@ -1,0 +1,19 @@
+{
+  "repo": "Karataete/Swift-1.5-Qwen3.8-Flash-Next-abliterated-Sushi-2.75bpw",
+  "revision": "1e8f958271d464d87a8829d5283dd8bbf0466fdf",
+  "selector": {
+    "id": "swift-1.5-qwen3.8-flash-next-abliterated-sushi-2.75bpw-128k",
+    "name": "Qwen3.8 Flash Next · Swift 1.5 Abliterated · 2.75bpw · Sushi + MTP · 128K · 本地",
+    "contextWindow": 131072,
+    "maxTokens": 16384,
+    "input": [
+      "text"
+    ],
+    "reasoningEfforts": {
+      "off": "none",
+      "low": "low",
+      "medium": "medium",
+      "high": "high"
+    }
+  }
+}

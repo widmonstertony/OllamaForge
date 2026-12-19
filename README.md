@@ -87,6 +87,49 @@ The existing desktop shortcut uses the saved selection on the next launch.
 For this Ollama model, Harness passes final LF and CRLF line endings separately
 to preserve the exact text written by the file tool.
 
+#### Optional Flash Next on Apple Silicon
+
+For a Mac with 64 GiB or more, macOS 26.2+, Python 3.11+, and the Ollama
+Harness above, install [Swift 1.5 Flash Next Abliterated 2.75bpw](https://huggingface.co/Karataete/Swift-1.5-Qwen3.8-Flash-Next-abliterated-Sushi-2.75bpw)
+with [Sushi 1.11.1](https://github.com/beamivalice/sushi/releases/tag/v1.11.1).
+Review the model license and modified refusal behavior before use. Allow
+about 90 GiB free. The installer downloads 81.22 GB of model files, resumes
+partial downloads and verifies all 67 files against a pinned manifest.
+Existing files in `~/.sushi/models` are reused. A corrupt file fails verification.
+
+```sh
+npm run setup:flash-next
+npm run launch:macos-harness
+npm run verify:flash-next   # optional offline weight check
+```
+
+* DeepSeek retains its Ollama default. Pick Swift 1.5 Flash Next in the model menu.
+  Reinstall after adding Ollama aliases to refresh discovery. If the router is
+  unavailable when Harness reconnects, the original Ollama setup still works.
+* In Codex, choose **OllamaForge 本地** and start a new chat, or run
+  `npm run chat:flash-next`. Use `node macos/new-model-chat.mjs qwen4` for
+  the installed Qwen4 MLX alias. The existing `qwen` action still uses port 3081.
+  The installer backs up changed Codex settings and edits only
+  `model_providers.ollamaforge_local`. Cloud discovery and old chats stay separate.
+  Reload Codex after active tasks finish if needed.
+* Two user LaunchAgents serve the version-aware catalog (11440) and local
+  requests (11441) on loopback. Requests are serialized. Switching to Sushi
+  releases managed Ollama weights, and switching back stops Sushi (11442).
+  Sushi also stops after two idle minutes. The text-only profile enables MTP,
+  131,072 tokens, 8-bit KV, a 43 GiB memory budget and 6 GiB of SSD prefix
+  cache. The cache reuses unchanged input across turns and restarts. It can
+  retain prompt-derived data under `~/.sushi/kv-cache`. Eviction only affects
+  recomputation. Hosted web search is omitted only from Sushi Responses requests.
+  The installer does not modify system memory limits.
+
+On one M5 Max with 64 GB, Flash Next generated 104.5 tokens/s vs 112.7 for
+Qwen4 MLX (median of three warm 256-token code samples, reasoning off).
+At about 128K input tokens both recalled the marker and generated 59.8 vs
+88.8 tokens/s. Reusing 126,976 tokens after switching back reduced Flash
+time to first output from 98.9 s to 3.6 s after warm-up. Results vary by workload.
+
+#### Optional Huihui Qwen 3.8
+
 To add Huihui Qwen 3.8 27B Abliterated as an option, download the
 [MLX 4-bit affine weights](https://huggingface.co/daguoagi/Huihui-Qwen3.8-27B-abliterated-MLX-4bit/tree/04e51e1be8e1388f38fff8ec567a6e3277769e76)
 to a directory called `mlx` and save this `Modelfile` in its parent directory.
