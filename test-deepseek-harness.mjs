@@ -3,6 +3,7 @@ import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConn
 import { projectNativeResult } from './deepseek-native-provider.mjs';
 import { selectTools, toolPresentation } from './deepseek-strata-tools.mjs';
 import { createRestartHandler } from './deepseek-restart-guard.mjs';
+import { INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 import { decodeWriteArguments, encodeWriteSchema, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 import { selectMacHarnessModel } from './macos/ollama-harness.mjs';
 import { apply as applyShellLoopGuard, isShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
@@ -105,6 +106,28 @@ for (const [turn, tool] of [[3, 'edit'], [4, 'write']]) {
   observe('npm test', 'passed');
   assert.deepEqual((await enter(turn)).messages, []);
 }
+
+// Repeated probes should still finish with a text response when the two
+// local guards are installed together.
+const repeatHooks = {};
+const { apply: applyRepeatGuard } = await import('./deepseek-repeat-guard.mjs');
+applyRepeatGuard({ on: (event, handler) => { repeatHooks[event] = handler; },
+  provide: () => {}, workingDirectory: { get: () => cwd } });
+const alternateAgent = { options: { provider: 'ollamaforge-local-alt' }, session: { id: 'alternate' } };
+signal = new AbortController().signal;
+await enter(1, alternateAgent);
+const probe = { ...commandExec('git status', alternateAgent), signal };
+for (let i = 0; i < 2; i++) {
+  await repeatHooks['tools/execute'](probe, async () => ({ content: [{ type: 'text', text: 'clean' }] }));
+}
+for (let i = 0; i < 2; i++) {
+  assert.equal((await repeatHooks['tools/pre-execute'](probe, () => ({ kind: 'allow' }))).kind, 'deny');
+}
+const finalStep = await repeatHooks['agent/pre-step']({ agent: alternateAgent, step: 4, messages: [] },
+  () => enter(1, alternateAgent));
+assert.equal(finalStep.kind, 'enter');
+assert.match(finalStep.messages.at(-1).content[0].text, /Finish with a text reply/);
+assert.ok(isShellLoopWrapUp(signal));
 
 let closedInitiators = 0;
 let busy = true;
@@ -334,6 +357,28 @@ assert.deepEqual(selectablePatch[0].config.providers['ollamaforge-local'].models
   [['short', 65536], ['long', 131072]]);
 assert.equal(selectablePatch[1].config.model, 'short');
 assert.deepEqual(selectablePatch[3].config.modelPolicies.map(policy => policy.model), ['short', 'long']);
+const alternateArgs = parseHarnessArgs(['launch', '--base-url', 'http://127.0.0.1:3081/v1', '--model', 'main',
+  '--context', '131072', '--extra-model', 'comparison', '--extra-context', '131072', '--extra-base-url', 'http://127.0.0.1:3091/v1']);
+const alternate = await discoverConnection(alternateArgs, async url => ({ data: url.includes(':3091')
+  ? [{ id: 'comparison', input_modalities: ['text'] }] : [{ id: 'main', input_modalities: ['text', 'image'] }] }));
+const alternatePatch = buildHarnessPatch(alternate);
+assert.equal(alternatePatch[1].config.model, 'main');
+assert.deepEqual(Object.values(alternatePatch[0].config.providers).map(({ baseURL, models }) => [baseURL, models[0].id, models[0].input]), [
+  ['http://127.0.0.1:3081/v1', 'main', ['text', 'image']],
+  ['http://127.0.0.1:3091/v1', 'comparison', ['text']],
+]);
+assert.equal(alternatePatch[3].config.modelPolicies[1].provider, 'ollamaforge-local-alt');
+assert.equal(resolveHarnessOptions({ command: 'launch' }, alternate)['extra-base-url'], 'http://127.0.0.1:3091/v1');
+const kv4Patch = buildHarnessPatch({ ...alternate, additionalModels: [{ ...alternate.additionalModels[0], model: MLX_KV4_MODEL }] });
+const kv4Providers = kv4Patch[0].config.providers;
+assert.equal(kv4Providers['ollamaforge-local'].api, 'openai-responses');
+assert.equal(kv4Providers['ollamaforge-local-alt'].api, 'openai-completions');
+assert.equal(kv4Providers['ollamaforge-local-alt'].timeoutMs, MLX_KV4_OUTPUT_TIMEOUT_MS);
+assert.throws(() => parseHarnessArgs(['launch', '--base-url', 'http://localhost:3081/v1',
+  '--extra-model', 'other', '--extra-context', '131072', '--extra-base-url', 'https://example.org/v1']), /loopback/);
+assert.equal(kv4Providers['ollamaforge-local'].streamIdleTimeoutMs, INFERENCE_TIMEOUT_MS);
+assert.equal(kv4Providers['ollamaforge-local-alt'].streamIdleTimeoutMs, MLX_KV4_OUTPUT_TIMEOUT_MS);
+assert.deepEqual(kv4Providers['ollamaforge-local-alt'].retryPolicy.retryableCodes, ['RATE_LIMIT']);
 const mixedInputs = await discoverConnection({
   'base-url': 'http://localhost:9999/v1', model: 'long', context: 131072,
   'extra-model': 'short', 'extra-context': 65536,

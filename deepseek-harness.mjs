@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
+import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 
 export const DSH_VERSION = '0.2.1-rc.2';
@@ -16,16 +17,18 @@ const HOME = path.join(RUNTIME, 'home');
 const PATCH = path.join(RUNTIME, 'ollamaforge.patch.yml');
 const SETTINGS = path.join(RUNTIME, 'connection.json');
 const LOCAL_KEY = 'OLLAMAFORGE_LOCAL_DSH_KEY';
+const UNDICI_VERSION = '8.11.2';
 const WEB_LOG = path.join(RUNTIME, 'web.stdout.log');
+const WEB_PAUSED = path.join(RUNTIME, 'web.paused');
 
 export function parseHarnessArgs(args) {
   const options = { command: args[0] ?? 'connect', port: 3080 };
-  if (!['connect', 'launch', 'serve', 'test', 'stop', 'shortcut', 'repair-workspace'].includes(options.command)) throw new Error('Use connect, launch, test, stop, shortcut or repair-workspace.');
+  if (!['connect', 'launch', 'serve', 'recover', 'test', 'stop', 'shortcut', 'repair-workspace'].includes(options.command)) throw new Error('Use connect, launch, recover, test, stop, shortcut or repair-workspace.');
   for (let i = 1; i < args.length; i++) {
     const key = args[i];
     if (key === '--no-open') { options.noOpen = true; continue; }
     if (key === '--apply' && options.command === 'repair-workspace') { options.apply = true; continue; }
-    if (!['--base-url', '--model', '--context', '--extra-model', '--extra-context', '--tool-profile', '--browser-mode', '--api', '--port', '--workspace'].includes(key) || !args[i + 1]) throw new Error(`Invalid option: ${key}`);
+    if (!['--base-url', '--model', '--context', '--extra-model', '--extra-context', '--extra-base-url', '--tool-profile', '--browser-mode', '--api', '--port', '--workspace'].includes(key) || !args[i + 1]) throw new Error(`Invalid option: ${key}`);
     options[key.slice(2)] = args[++i];
   }
   options.port = Number(options.port);
@@ -33,7 +36,7 @@ export function parseHarnessArgs(args) {
   for (const key of ['context', 'extra-context']) {
     if (options[key] != null && (!Number.isInteger(Number(options[key])) || Number(options[key]) < 4096)) throw new Error('Context must be an integer >=4096.');
   }
-  if ((options['extra-model'] != null || options['extra-context'] != null) &&
+  if ((options['extra-model'] != null || options['extra-context'] != null || options['extra-base-url'] != null) &&
       (!options['base-url'] || !options['extra-model'] || !options['extra-context'])) {
     throw new Error('An extra model requires --base-url, --extra-model and --extra-context.');
   }
@@ -41,12 +44,13 @@ export function parseHarnessArgs(args) {
   if (options['browser-mode'] && !['isolated', 'native'].includes(options['browser-mode'])) throw new Error('Browser mode must be isolated or native.');
   if (options.api && !['openai-responses', 'openai-completions'].includes(options.api)) throw new Error('Unsupported API protocol.');
   if (options['base-url']) validateLocalURL(options['base-url']);
+  if (options['extra-base-url']) validateLocalURL(options['extra-base-url']);
   return options;
 }
 
 /** Preserve a configured connection on ordinary launch/test invocations. */
 export function resolveHarnessOptions(options, saved = {}, explicitPort = false) {
-  const changingConnection = ['base-url', 'model', 'context', 'api', 'extra-model', 'extra-context', 'additionalModels']
+  const changingConnection = ['base-url', 'model', 'context', 'api', 'extra-model', 'extra-context', 'extra-base-url', 'additionalModels']
     .some(key => options[key] != null);
   const previous = {};
   if (!changingConnection && saved.baseURL) {
@@ -55,6 +59,7 @@ export function resolveHarnessOptions(options, saved = {}, explicitPort = false)
     });
     const extra = saved.additionalModels?.[0];
     if (extra) Object.assign(previous, { 'extra-model': extra.model, 'extra-context': extra.contextWindow });
+    if (extra?.baseURL) previous['extra-base-url'] = extra.baseURL;
     if (saved.additionalModels?.length > 1) previous.additionalModels = saved.additionalModels.slice(1);
   }
   if (saved.toolProfile) previous['tool-profile'] = saved.toolProfile;
@@ -111,20 +116,36 @@ export async function discoverConnection(options, read = json) {
     const baseURL = validateLocalURL(options['base-url']);
     const listed = await read(`${baseURL}/models`);
     const byId = new Map((listed.data ?? []).map(item => [item.id, item]));
-    const inputCapability = model => {
-      const modalities = byId.get(model)?.input_modalities;
+    const inputCapability = item => {
+      const modalities = item?.input_modalities;
       return Array.isArray(modalities) ? { images: modalities.includes('image') } : {};
     };
     const additionalModels = [
-      ...(options['extra-model'] ? [{ model: options['extra-model'], contextWindow: Number(options['extra-context']) }] : []),
+      ...(options['extra-model'] ? [{ model: options['extra-model'], contextWindow: Number(options['extra-context']),
+        ...(options['extra-base-url'] ? { baseURL: options['extra-base-url'] } : {}) }] : []),
       ...(options.additionalModels ?? []),
     ];
     const seen = new Set([options.model]);
+    let alternateURL;
+    let alternateModels;
+    const validatedModels = [];
     for (const extra of additionalModels) {
-      if (!byId.has(extra.model)) throw new Error('Extra model is not listed by this endpoint.');
+      const endpoint = extra.baseURL ? validateLocalURL(extra.baseURL) : baseURL;
+      if (endpoint !== baseURL) {
+        if (alternateURL && alternateURL !== endpoint) throw new Error('Use one alternate local endpoint.');
+        if (!alternateModels) {
+          alternateURL = endpoint;
+          const models = await read(`${endpoint}/models`);
+          alternateModels = new Map((models.data ?? []).map(item => [item.id, item]));
+        }
+      }
+      const model = (endpoint === baseURL ? byId : alternateModels).get(extra.model);
+      if (!model) throw new Error('Extra model is not listed by this endpoint.');
       if (seen.has(extra.model)) throw new Error('Extra model must differ from the default model and other extra models.');
       if (!Number.isInteger(extra.contextWindow) || extra.contextWindow < 4096) throw new Error('Context must be an integer >=4096.');
       seen.add(extra.model);
+      validatedModels.push({ model: extra.model, contextWindow: extra.contextWindow, ...inputCapability(model),
+        ...(endpoint !== baseURL ? { baseURL: endpoint } : {}) });
     }
     // Ordinary reconnects resolve to an explicit saved endpoint. Revalidate the
     // Strata capability rather than silently dropping screenshot support.
@@ -137,8 +158,8 @@ export async function discoverConnection(options, read = json) {
     }
     if (!byId.has(options.model) && !standby) throw new Error('Selected model is not listed by this endpoint.');
     return { baseURL, model: options.model, contextWindow: Number(options.context), api: options.api ?? preferredAPI(baseURL, options.model),
-      ...(images == null ? inputCapability(options.model) : { images }),
-      ...(additionalModels.length ? { additionalModels: additionalModels.map(extra => ({ ...extra, ...inputCapability(extra.model) })) } : {}) };
+      ...(images == null ? inputCapability(byId.get(options.model)) : { images }),
+      ...(validatedModels.length ? { additionalModels: validatedModels } : {}) };
   }
   let strata;
   try { strata = await read('http://127.0.0.1:8080/health'); } catch { }
@@ -175,33 +196,51 @@ function harnessModelName(model) {
 export function buildHarnessPatch(connection) {
   validateLocalURL(connection.baseURL);
   const models = [connection, ...(connection.additionalModels ?? [])];
+  const alternate = models.filter(model => model.baseURL && model.baseURL !== connection.baseURL);
+  const primary = models.filter(model => !alternate.includes(model));
+  const alternateURL = alternate[0]?.baseURL;
+  if (alternate.some(model => model.baseURL !== alternateURL)) throw new Error('Use one alternate local endpoint.');
+  const hasKV4Alternate = alternate.some(model => model.model === MLX_KV4_MODEL);
   const controls = connection.toolProfile === 'local-controls' ? [{ id: 'ollamaforge-local-controls', name: pathToFileURL(path.join(ROOT, 'deepseek-local-tools.mjs')).href }] : [];
   const ollamaResponses = connection.baseURL === 'http://127.0.0.1:11434/v1' && connection.api === 'openai-responses';
-  const qwen4Tools = ollamaResponses && models.some(model => QWEN4_ABLITERATED.test(model.model));
+  const qwen4Tools = ollamaResponses && primary.some(model => QWEN4_ABLITERATED.test(model.model));
   const nativeBrowser = connection.browserMode === 'native';
-  const compact = isCompact(connection.baseURL, connection.model);
-  const usesCompactBudget = model => isCompact(connection.baseURL, model.model);
-  const extendedOutput = model => usesCompactBudget(model) || (ollamaResponses && model.contextWindow >= 131072);
-  const strata = compact || connection.baseURL === 'http://127.0.0.1:8080/v1';
-  const strataTools = (compact || (strata && connection.model === 'qwen3.8-flash-next-iq3_s')) && !controls.length;
-  return [
-    { id: 'llm-pi-ai', config: { providers: { 'ollamaforge-local': {
-      displayName: 'OllamaForge Local', apiKeyEnv: LOCAL_KEY, api: connection.api,
-      ...(connection.api === 'openai-completions' && preferredAPI(connection.baseURL, connection.model) === connection.api
+  const endpointOf = model => model.baseURL ?? connection.baseURL;
+  const usesCompactBudget = model => isCompact(endpointOf(model), model.model);
+  const isStrata = model => usesCompactBudget(model) || endpointOf(model) === 'http://127.0.0.1:8080/v1';
+  const strata = isStrata(connection);
+  const strataTools = (usesCompactBudget(connection) || (strata && connection.model === 'qwen3.8-flash-next-iq3_s')) && !controls.length;
+  const provider = (endpoint, available, displayName, images) => {
+    const slow = endpoint === alternateURL && hasKV4Alternate;
+    const timeoutMs = slow ? MLX_KV4_OUTPUT_TIMEOUT_MS : INFERENCE_TIMEOUT_MS;
+    // The KV4 bridge accepts /chat/completions only, even when the
+    // primary Ollama or Flash Next endpoint uses /responses.
+    const api = slow ? 'openai-completions' : connection.api;
+    const ollama = endpoint === 'http://127.0.0.1:11434/v1' && api === 'openai-responses';
+    const extendedOutput = model => usesCompactBudget(model) || (ollama && model.contextWindow >= 131072);
+    return {
+      displayName, apiKeyEnv: LOCAL_KEY, api,
+      ...(api === 'openai-completions' && preferredAPI(endpoint, available[0].model) === api
         ? { compat: { thinkingFormat: 'chat-template', chatTemplateKwargs: {
           enable_thinking: { $var: 'thinking.enabled' }, preserve_thinking: false,
         } } } : {}),
-      ...(strata ? { reasoning: 'off' } : {}),
-      baseURL: connection.baseURL, streamIdleTimeoutMs: 600000,
-      retryPolicy: { mode: 'normal', maxRetries: 1 },
-      models: models.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
+      ...(isStrata(available[0]) ? { reasoning: 'off' } : {}),
+      baseURL: validateLocalURL(endpoint), timeoutMs, streamIdleTimeoutMs: timeoutMs,
+      retryPolicy: { mode: 'normal', maxRetries: 1, ...(slow ? { retryableCodes: ['RATE_LIMIT'] } : {}) },
+      models: available.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
         maxTokens: Math.min(extendedOutput(model) ? 16384 : 8192, Math.floor(model.contextWindow / 4)),
-        input: (model.images ?? connection.images) ? ['text', 'image'] : ['text'],
-        reasoningEfforts: strata ? { off: 'none', high: 'high' }
-          : ollamaResponses && QWEN4_ABLITERATED.test(model.model)
+        input: (model.images ?? images) ? ['text', 'image'] : ['text'],
+        reasoningEfforts: isStrata(model) ? { off: 'none', high: 'high' }
+          : ollama && QWEN4_ABLITERATED.test(model.model)
             ? { off: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' } : false })),
-    } } } },
-    { id: 'agent-default-model', config: { provider: 'ollamaforge-local', model: connection.model,
+    };
+  };
+  return [
+    { id: 'llm-pi-ai', config: { providers: {
+      [PRIMARY_LOCAL_PROVIDER]: provider(connection.baseURL, primary, 'OllamaForge Local', connection.images),
+      ...(alternateURL ? { [ALTERNATE_LOCAL_PROVIDER]: provider(alternateURL, alternate, 'OllamaForge Local · Alternate', false) } : {}),
+    } } },
+    { id: 'agent-default-model', config: { provider: PRIMARY_LOCAL_PROVIDER, model: connection.model,
       ...(strata ? { reasoningEffort: 'off' } : {}) } },
     { insert: [
       ...controls,
@@ -221,12 +260,12 @@ export function buildHarnessPatch(connection) {
       modelPolicies: models.map(model => {
         const policy = localCompactionPolicy(model.contextWindow);
         // Keep the smaller summary budget on Strata, independent of the response limit.
-        if (strata) {
+        if (isStrata(model)) {
           policy.thresholdRatio = 0.85;
           policy.maxTokens = Math.min(2048, Math.floor(model.contextWindow / 32));
           if (usesCompactBudget(model)) policy.headroomTokens = Math.min(policy.headroomTokens, 4096);
         }
-        return { provider: 'ollamaforge-local', model: model.model, ...policy };
+        return { provider: alternate.includes(model) ? ALTERNATE_LOCAL_PROVIDER : PRIMARY_LOCAL_PROVIDER, model: model.model, ...policy };
       }),
     } },
   ];
@@ -240,19 +279,35 @@ function run(program, args, options = {}) {
 }
 
 function ensureInstalled() {
-  if (DSH_PACKAGES.every(name => {
+  const dependencies = [...DSH_PACKAGES.map(name => [name, DSH_VERSION]), ['undici', UNDICI_VERSION]];
+  if (dependencies.every(([name, version]) => {
     const manifest = path.join(RUNTIME, 'node_modules', name, 'package.json');
-    return fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest)).version === DSH_VERSION;
+    return fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest)).version === version;
   }) && fs.existsSync(BIN)) return;
   fs.mkdirSync(RUNTIME, { recursive: true });
   const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.resolve(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(file => file && fs.existsSync(file));
   if (!npm) throw new Error('Cannot find npm-cli.js beside Node. Run this command through npm run connect:deepseek.');
-  run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...DSH_PACKAGES.map(name => `${name}@${DSH_VERSION}`)], { stdio: 'inherit' });
+  run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...dependencies.map(([name, version]) => `${name}@${version}`)], { stdio: 'inherit' });
 }
 
-function environment() { return { ...process.env, DSH_HOME: HOME, [LOCAL_KEY]: 'local-endpoint-no-auth' }; }
-function args(profile, extra = []) { return [BIN, profile, '--patch', PATCH, '--patch', path.join(RUNTIME, `${profile}-guard.patch.yml`), ...extra]; }
+function environment() {
+  const env = { ...process.env, DSH_HOME: HOME, [LOCAL_KEY]: 'local-endpoint-no-auth' };
+  // Git's per-process config bundle belongs to the invoking client. Harness
+  // filters inherited credential entries from tool processes. Passing the count
+  // without its keys makes even read-only Git commands fail before they start.
+  for (const key of Object.keys(env)) {
+    if (/^GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_\d+)$/.test(key)) delete env[key];
+  }
+  return env;
+}
+function harnessArgs(profile, extra = []) {
+  const transportURL = new URL('./deepseek-inference-fetch.mjs', import.meta.url).href;
+  const preload = `import { installLocalInferenceFetch } from ${JSON.stringify(transportURL)};
+installLocalInferenceFetch(new URL(${JSON.stringify(pathToFileURL(SETTINGS).href)}));`;
+  return ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, BIN, profile,
+    '--patch', PATCH, '--patch', path.join(RUNTIME, `${profile}-guard.patch.yml`), ...extra];
+}
 function windowsBackground(action = []) {
   return windowsScript('Start-DeepSeekHarness.ps1', action);
 }
@@ -288,6 +343,7 @@ export async function buildLaunchPatch(connection, { platform = process.platform
   const provider = entries.find(row => row.id === 'llm-pi-ai').config.providers['ollamaforge-local'];
   const listing = await read(local + '/v1/models').catch(() => null);
   const available = new Set(listing?.data?.map(item => item.id));
+  if (connection.additionalModels?.some(model => model.model === extra.id)) return entries;
   if (!available.has(extra.id) || provider.models.some(m => !available.has(m.id) || m.id === extra.id)) return entries;
   provider.baseURL = local + '/v1';
   provider.models.push(extra);
@@ -310,7 +366,7 @@ export function withoutTurnOverlay(rows) {
 export async function connectHarness(options) {
   const connection = await discoverConnection(options);
   if (connection.baseURL === 'http://127.0.0.1:11434/v1') {
-    await Promise.all([connection, ...(connection.additionalModels ?? [])].map(async model => {
+    await Promise.all([connection, ...(connection.additionalModels ?? []).filter(model => !model.baseURL)].map(async model => {
       try {
         const info = await json('http://127.0.0.1:11434/api/show', { model: model.model });
         const fields = ['format', 'quantization_level', 'parameter_size', 'runner'];
@@ -329,6 +385,7 @@ export async function connectHarness(options) {
   const patch = JSON.stringify(await buildLaunchPatch(connection), null, 2) + '\n';
   const sourceHash = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-compaction.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-migrate-session.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
@@ -336,8 +393,14 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs'))).digest('hex');
-  const settings = JSON.stringify({ ...connection, port: options.port, workspace, sourceHash }, null, 2) + '\n';
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'package.json')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'index.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'client.js')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
+  const inferenceURL = JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers[PRIMARY_LOCAL_PROVIDER].baseURL;
+  const settings = JSON.stringify({ ...connection, inferenceURL, port: options.port, workspace, sourceHash }, null, 2) + '\n';
   if ((fs.existsSync(PATCH) && fs.readFileSync(PATCH, 'utf8') !== patch) ||
       (fs.existsSync(SETTINGS) && fs.readFileSync(SETTINGS, 'utf8') !== settings)) await stopHarness({ onlyIfIdle: true });
   fs.writeFileSync(PATCH, patch);
@@ -368,7 +431,12 @@ export async function connectHarness(options) {
   if (!presets.some(row => row.config?.id === 'standard')) throw new Error('Cannot locate the standard Web preset; refusing incomplete context tuning.');
   for (const [profile, id, dependency] of [['headless', 'headless-runner', 'headlessStartup'], ['web', 'web-runtime', 'webStartup']]) {
     const guards = [
-      { id, inject: [dependency, 'ollamaforgeNativeReady'] },
+      { id, inject: [dependency, 'ollamaforgeNativeReady', 'ollamaforgeRepeatGuardReady'] },
+      { insert: [
+        { id: 'ollamaforge-repeat-guide', name: '@deepseek-ai/dsh-repeat-tool-reminder',
+          config: { include: ['bash', 'read'], thresholds: [2, 3] } },
+        { id: 'ollamaforge-repeat-guard', name: pathToFileURL(path.join(ROOT, 'deepseek-repeat-guard.mjs')).href },
+      ] },
     ];
     if (profile === 'headless') {
       // The patch loader treats "name" as a match condition, not a rename.
@@ -381,6 +449,7 @@ export async function connectHarness(options) {
     if (profile === 'web') {
       guards[0].inject.push('ollamaforgeRestartGuardReady');
       guards.push({ insert: [{ id: 'ollamaforge-restart-guard', name: pathToFileURL(path.join(ROOT, 'deepseek-restart-guard.mjs')).href }] });
+      guards.push({ insert: [{ id: 'ollamaforge-progress', name: pathToFileURL(path.join(ROOT, 'deepseek-progress', 'index.mjs')).href }] });
     }
     if (profile === 'web') guards.push({ insert: [{ id: 'ollamaforge-workspace', name: pathToFileURL(path.join(ROOT, 'deepseek-workspace.mjs')).href, config: { directory: workspace } }] }, ...presets);
     const migration = path.join(RUNTIME, 'migration-request.json');
@@ -390,7 +459,7 @@ export async function connectHarness(options) {
     }
     fs.writeFileSync(path.join(RUNTIME, `${profile}-guard.patch.yml`), yaml.dump(guards, { schema, noRefs: true, lineWidth: -1 }));
   }
-  const composed = run(process.execPath, args('headless', ['--dump-config']), { env: environment(), maxBuffer: 8 * 1024 * 1024 }).stdout;
+  const composed = run(process.execPath, harnessArgs('headless', ['--dump-config']), { env: environment(), maxBuffer: 8 * 1024 * 1024 }).stdout;
   if (!composed.includes('ollamaforge-local')) throw new Error('Harness did not compose the local provider.');
   const entries = yaml.load(composed, { schema });
   if (!entries.find(row => row.id === 'compaction-basic')?.disabled ||
@@ -409,18 +478,19 @@ export function serveHarness() {
   const stdout = fs.openSync(WEB_LOG, 'w');
   const stderr = fs.openSync(path.join(RUNTIME, 'web.stderr.log'), 'w');
   let child;
-  try { child = spawn(process.execPath, args('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']), { env: environment(), stdio: ['ignore', stdout, stderr], windowsHide: true }); }
+  try { child = spawn(process.execPath, harnessArgs('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']), { env: environment(), stdio: ['ignore', stdout, stderr], windowsHide: true }); }
   finally { fs.closeSync(stdout); fs.closeSync(stderr); }
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', code => { process.exitCode = code ?? 1; });
   return child;
 }
 
-export async function launchHarness(options) {
+export async function launchHarness(options, { recovering = false } = {}) {
+  if (process.platform === 'darwin' && !recovering) fs.rmSync(WEB_PAUSED, { force: true });
   if (process.platform === 'win32') {
     windowsBackground();
   } else {
-    const existing = ownedUnixProcess();
+    const existing = ownedUnixProcess({ tolerateStale: true });
     if (!existing) {
     const stdout = fs.openSync(WEB_LOG, 'a');
     const stderr = fs.openSync(path.join(RUNTIME, 'web.stderr.log'), 'a');
@@ -456,15 +526,21 @@ export async function launchHarness(options) {
   throw new Error('Harness Web UI did not become ready; inspect .runtime/deepseek-harness/web.stderr.log.');
 }
 
-function ownedUnixProcess() {
+function ownedUnixProcess({ tolerateStale = false } = {}) {
   const file = path.join(RUNTIME, 'web.pid');
   if (!fs.existsSync(file)) return null;
   const pid = Number(fs.readFileSync(file, 'utf8'));
-  if (!Number.isInteger(pid) || pid <= 1) throw new Error('Invalid Harness process receipt.');
+  if (!Number.isInteger(pid) || pid <= 1) {
+    if (tolerateStale) return null;
+    throw new Error('Invalid Harness process receipt.');
+  }
   const result = spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8' });
-  if (result.status !== 0 && !result.stdout?.trim()) return null;
-  if (!result.stdout?.includes(fileURLToPath(import.meta.url)) || !/\bserve\s*$/.test(result.stdout.trim())) throw new Error('Harness PID belongs to another process; refusing to signal it.');
-  return pid;
+  if (result.error) throw result.error;
+  const command = result.stdout?.trim();
+  if (!command) return null;
+  if (command.endsWith(fileURLToPath(import.meta.url) + ' serve')) return pid;
+  if (tolerateStale) return null;
+  throw new Error('Harness PID belongs to another process; refusing to signal it.');
 }
 
 async function prepareIdleRestart(pid) {
@@ -510,6 +586,23 @@ export async function stopHarness({ onlyIfIdle = false } = {}) {
   }
 }
 
+export async function recoverHarness() {
+  if (process.platform !== 'darwin') throw new Error('Harness background recovery is for macOS.');
+  if (fs.existsSync(WEB_PAUSED) || !fs.existsSync(SETTINGS) || ownedUnixProcess({ tolerateStale: true })) return;
+  const { port } = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
+
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid saved Harness port.');
+  // Do not start another server if something already answers on the saved port.
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}`, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
+    await response.body?.cancel();
+    return;
+  } catch (error) {
+    if (error.cause?.code !== 'ECONNREFUSED') throw error;
+  }
+  if (!fs.existsSync(WEB_PAUSED)) await launchHarness({ port, noOpen: true }, { recovering: true });
+}
+
 export function getHarnessWebURL(port) {
   const bytes = fs.readFileSync(WEB_LOG);
   const log = bytes.toString(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf16le' : 'utf8').replace(/^\uFEFF/, '');
@@ -528,7 +621,7 @@ export function testHarness() {
   const directory = fs.mkdtempSync(path.join(RUNTIME, 'live-test-'));
   const marker = `HARNESS_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   fs.writeFileSync(path.join(directory, 'read-me.txt'), `The test marker is ${marker}.\n`);
-  const result = run(process.execPath, args('headless', ['--json', 'Read read-me.txt using the file read tool. Write its exact contents into result.txt using the file write tool, preserving the source file\'s single trailing LF newline. Then reply with the test marker you read.']), {
+  const result = run(process.execPath, harnessArgs('headless', ['--json', 'Read read-me.txt using the file read tool. Write its exact contents into result.txt using the file write tool, preserving the source file\'s single trailing LF newline. Then reply with the test marker you read.']), {
     cwd: directory, env: { ...environment(), DSH_HOME: path.join(directory, '.harness-home') }, timeout: 600000, maxBuffer: 4 * 1024 * 1024,
   });
   fs.writeFileSync(path.join(directory, 'events.jsonl'), result.stdout);
@@ -545,8 +638,13 @@ export function testHarness() {
 
 export function runHarnessTask(task, cwd, sessionId) {
   const selection = sessionId ? ['--session-id', sessionId] : [];
-  return new Promise((resolve, reject) => execFile(process.execPath, args('headless', [...selection, '--json', task]), {
-    cwd, env: { ...environment(), DSH_HOME: path.join(cwd, '.harness-home') }, windowsHide: true, timeout: 600000, maxBuffer: 8 * 1024 * 1024,
+  // Keep imports below the installed runtime and reuse the same home for
+  // follow-up calls in the same test workspace.
+  const key = createHash('sha256').update(fs.realpathSync(cwd)).digest('hex');
+  const sessionHome = path.join(RUNTIME, 'headless-' + key);
+  fs.mkdirSync(sessionHome, { recursive: true, mode: 0o700 });
+  return new Promise((resolve, reject) => execFile(process.execPath, harnessArgs('headless', [...selection, '--json', task]), {
+    cwd, env: { ...environment(), DSH_HOME: sessionHome }, windowsHide: true, timeout: 600000, maxBuffer: 8 * 1024 * 1024,
   }, (error, stdout, stderr) => {
     fs.writeFileSync(path.join(cwd, 'events.jsonl'), stdout);
     fs.writeFileSync(path.join(cwd, 'stderr.log'), stderr);
@@ -567,7 +665,7 @@ export function auditControlEvents(events, id, receipts) {
     allPassed: !!(receipts.native?.passed && receipts.chrome?.passed && nativeClick && nativeType && chromeClick && !substituted && !unexpected && final?.text?.includes('NATIVE_AND_CHROME_PASS')) };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const parsed = parseHarnessArgs(process.argv.slice(2));
     const options = ['connect', 'launch', 'test'].includes(parsed.command)
@@ -581,7 +679,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const workspace = resolveProjectWorkspace(options.workspace ?? saved.workspace ?? ROOT);
       windowsScript('Repair-DeepSeekWorkspace.ps1', ['-Path', workspace, ...(options.apply ? ['-Apply'] : []), '-BackupDirectory', path.join(RUNTIME, 'recovery', 'workspace-permissions')]);
     } else if (options.command === 'serve') serveHarness();
+    else if (options.command === 'recover') await recoverHarness();
     else if (options.command === 'stop') {
+      if (process.platform === 'darwin' && fs.existsSync(RUNTIME)) fs.writeFileSync(WEB_PAUSED, '', { mode: 0o600 });
       await stopHarness();
     } else {
       await connectHarness(options);

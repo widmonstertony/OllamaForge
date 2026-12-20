@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { localProvider } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-shell-loop-guard';
 export const inject = ['agents', 'tools', 'workingDirectory', 'systemPrompt', 'llm'];
@@ -12,6 +13,17 @@ const RECOVERY_NOTICE = 'The same shell command returned the same result repeate
 const WRAP_UP_NOTICE = 'End this turn with a concise answer in the user’s language. Summarize what the existing results actually verified, state what is still blocked, and give one concrete next step if known. Finish with a text reply.';
 const WRAP_UP_FALLBACK = '重复命令一直返回相同结果，本轮已停止执行工具。任务是否完成尚未验证。';
 const wrapUpRequests = new WeakMap();
+const turns = new WeakMap();
+
+// Other local guards can request a final text response instead of cutting off
+// the turn without telling the user what happened.
+export function requestShellLoopWrapUp(agent) {
+  const state = turns.get(agent);
+  if (!state || state.signal.aborted) return false;
+  state.wrapUp = true;
+  wrapUpRequests.set(state.signal, agent.session.id);
+  return true;
+}
 
 export function isShellLoopWrapUp(signal) {
   return wrapUpRequests.has(signal);
@@ -60,8 +72,7 @@ async function* wrapUpStream(next, signal) {
 }
 
 export function apply(ctx) {
-  const turns = new WeakMap();
-  const currentTurn = agent => agent?.options.provider === 'ollamaforge-local' ? turns.get(agent) : undefined;
+  const currentTurn = agent => localProvider(agent?.options?.provider) ? turns.get(agent) : undefined;
   const callKey = exec => shellCall(exec, ctx.workingDirectory);
 
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
@@ -72,7 +83,7 @@ export function apply(ctx) {
     }
   });
   ctx.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
-    if (agent.options.provider !== 'ollamaforge-local') return next();
+    if (!localProvider(agent.options.provider)) return next();
     let state = turns.get(agent);
     if (state?.turn !== turn) {
       state = { turn, signal, recent: [] };
@@ -90,7 +101,7 @@ export function apply(ctx) {
   });
   ctx.on('system-prompt/assemble', async (_assembly, { agent, signal }, next) => {
     const assembled = await next();
-    if (agent?.options.provider !== 'ollamaforge-local') return assembled;
+    if (!localProvider(agent?.options?.provider)) return assembled;
     const state = currentTurn(agent);
     if (state?.wrapUp && state.signal === signal) return { ...assembled, tools: [] };
     if (!assembled.tools.some(tool => tool.name === 'edit' || tool.name === 'write')) return assembled;

@@ -1,16 +1,14 @@
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
+import { localProvider, ALTERNATE_LOCAL_PROVIDER, MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-bounded-compaction';
 export const inject = ['llm', 'tokenMeter', 'sessions'];
 
-const LOCAL_FETCH_TIMEOUT_MS = 600000;
 const SUMMARY_IDLE_MS = 180000;
 const SUMMARY_LIMIT_MS = 600000;
 const MAX_CONSECUTIVE_AUTO_CONTINUES = 3;
-let fetchTimeoutsConfigured = false;
 
 export function shouldAutoContinueAssistant(event, maxTokens) {
   if (!event || event.type !== 'assistant/message') return null;
@@ -84,20 +82,6 @@ export function backoffStepTokens(window, output) {
   return Math.min(4096, Math.max(512, Math.floor((window - output) / 32)));
 }
 
-export function configureLocalFetchTimeouts(runtimeDir, timeoutMs = LOCAL_FETCH_TIMEOUT_MS) {
-  if (fetchTimeoutsConfigured) return false;
-  try {
-    const require = createRequire(path.join(runtimeDir, 'package.json'));
-    const undici = require('undici');
-    if (typeof undici?.Agent === 'function' && typeof undici?.setGlobalDispatcher === 'function') {
-      undici.setGlobalDispatcher(new undici.Agent({ headersTimeout: timeoutMs, bodyTimeout: timeoutMs }));
-      fetchTimeoutsConfigured = true;
-      return true;
-    }
-  } catch { /* Keep Node's default dispatcher if runtime undici is unavailable. */ }
-  return false;
-}
-
 // Web presets isolate their own compaction service. Preserve their complete
 // composition (including tools and JS expressions), replacing only that row.
 export function rewriteCompactionTree(value, replacement) {
@@ -117,6 +101,23 @@ function excerpt(text, limit) {
   if (text.length <= limit) return text;
   const half = Math.floor((limit - 5) / 2);
   return text.slice(0, half) + ' […] ' + text.slice(-half);
+}
+
+const REQUEST_HEADING = 'Latest user request before this checkpoint (quoted):\n';
+
+function preserveUserRequest(result, messages) {
+  let request;
+  for (const message of messages) {
+    if (message.role !== 'user') continue;
+    if (message.source?.kind === 'user') {
+      const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim();
+      if (text) request = REQUEST_HEADING + excerpt(text, 4200);
+    } else if (message.source?.kind === 'compact-checkpoint') {
+      const quoted = message.content.findLast(block => block.type === 'text' && block.text.startsWith(REQUEST_HEADING));
+      if (quoted) request = quoted.text;
+    }
+  }
+  return request && Array.isArray(result?.summary) ? { ...result, summary: [...result.summary, { type: 'text', text: request }] } : result;
 }
 
 // Only use visible conversation content. In particular, a tool's image bytes,
@@ -374,7 +375,7 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
       active.set(agent.session, state);
       try {
         const result = await super.compactIfNeeded(agent, trigger, signal);
-        if (result) backoff.clear(agent.session);
+        if (result) backoff?.clear(agent.session);
         return result;
       } catch (error) {
         if (current && !signal?.aborted) backoff.record(agent.session, measure(agent.session).totalTokens, current.window, current.output, state.timedOut);
@@ -388,7 +389,7 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
       active.set(agent.session, { trigger: 'manual', atHard: true });
       try {
         const result = await super.compactNow(agent, signal, sourceCommandId);
-        if (result) backoff.clear(agent.session);
+        if (result) backoff?.clear(agent.session);
         return result;
       } finally {
         active.delete(agent.session);
@@ -397,7 +398,13 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
 
     async summarize(input, agent, signal) {
       const route = agent.session.requestHeader?.()?.config ?? agent.options;
-      if (route?.provider !== 'ollamaforge-local') return super.summarize(input, agent, signal);
+      if (!localProvider(route?.provider)) return super.summarize(input, agent, signal);
+      signal?.throwIfAborted();
+      const preserve = result => preserveUserRequest(result, input.messages);
+      // Do not prefill the same long history twice on the KV4 worker.
+      if (route.provider === ALTERNATE_LOCAL_PROVIDER && route.model === MLX_KV4_MODEL) {
+        return preserve(localCheckpoint(input.messages, route));
+      }
       let state = active.get(agent.session);
       if (!state) {
         const current = await budget(agent, signal);
@@ -406,7 +413,7 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
       // At capacity, skip another full-context request. A manual reduction
       // can still try the model with the user's selected span.
       signal?.throwIfAborted();
-      const checkpoint = () => fallback.extractive?.(input, route) ?? localCheckpoint(input.messages, route);
+      const checkpoint = () => preserve(fallback.extractive?.(input, route) ?? localCheckpoint(input.messages, route));
       if ((state.atHard && state.trigger !== 'manual') || state.trigger === 'context-overflow') return checkpoint();
       const short = state.short && !!fallback.summarizeTranscript;
       const firstTokenMs = short ? SUMMARY_IDLE_MS : compactionFirstTokenMs(state.tokens ?? measure(agent.session).totalTokens);
@@ -418,7 +425,7 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
           ? await fallback.summarizeTranscript(input, agent, deadline.signal, state, route)
           : await super.summarize(input, agent, deadline.signal);
         deadline.signal.throwIfAborted();
-        return result;
+        return preserve(result);
       } catch (primaryError) {
         if (signal?.aborted) throw signal.reason;
         state.timedOut = deadline.signal.aborted || primaryError?.code === 'TIMEOUT' || primaryError?.name === 'TimeoutError';
@@ -430,12 +437,12 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
             const retrySignal = AbortSignal.any([deadline.signal, AbortSignal.timeout(SUMMARY_IDLE_MS)]);
             const result = await fallback.summarizeTranscript(input, agent, retrySignal, state, route);
             retrySignal.throwIfAborted();
-            return result;
+            return preserve(result);
           } catch {
             if (signal?.aborted) throw signal.reason;
             fallback.warn?.('Short summary failed. Trying an extractive checkpoint.');
           }
-        } else if (!short && !retryable && !state.atHard) {
+        } else if (!short && !retryable && !state.atHard && !(state.trigger === 'direct' && state.timedOut)) {
           throw primaryError;
         }
         fallback.warn?.('Using an extractive checkpoint after local summarization failed.');
@@ -453,7 +460,7 @@ export function localCompactionBindings(ctx, Base, { BlockAssembler, LlmError, c
   const backoff = new CompactionBackoff();
   const budget = async (agent, signal) => {
     const route = agent.session.requestHeader()?.config ?? agent.options;
-    if (route.provider !== 'ollamaforge-local') return null;
+    if (!localProvider(route.provider)) return null;
     const info = await ctx.llm.resolveModelInfo(route.provider, route.model, signal);
     return { tokens: ctx.tokenMeter.measure(agent.session).totalTokens, window: info.context.contextWindow, output: route.maxTokens ?? info.defaultMaxTokens ?? 8192 };
   };
@@ -514,7 +521,6 @@ export function localCompactionBindings(ctx, Base, { BlockAssembler, LlmError, c
 export async function apply(ctx, config) {
   const root = path.dirname(fileURLToPath(import.meta.url));
   const runtimeDir = path.join(root, '.runtime', 'deepseek-harness');
-  configureLocalFetchTimeouts(runtimeDir, LOCAL_FETCH_TIMEOUT_MS);
   const { BasicCompactionEngine } = await import(pathToFileURL(path.join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-compaction-basic', 'lib', 'index.js')).href);
   const llm = await import(pathToFileURL(path.join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-llm', 'lib', 'index.js')).href);
   const { createUserMessage } = llm;

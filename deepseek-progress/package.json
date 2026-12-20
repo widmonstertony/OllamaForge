@@ -1,0 +1,16 @@
+{
+  "name": "ollamaforge-harness-progress",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-api-session-controller"],
+      "external": ["react"]
+    }
+  }
+}
