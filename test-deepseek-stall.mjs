@@ -21,6 +21,21 @@ mock.timers.enable({ apis: ['setTimeout'] });
 const tick = ms => mock.timers.tick(ms);
 try {
   const parent = new AbortController();
+  const queued = createMonitor(policy, parent.signal);
+  let waiting = true;
+  queued.start(async () => waiting);
+  for (let i = 0; i < 45; ++i) {
+    tick(15_000);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert(!queued.signal.aborted, 'A request waiting behind another local task cannot expire.');
+  waiting = false;
+  tick(15_000);
+  await new Promise(resolve => setImmediate(resolve));
+  tick(600_000);
+  tick(30_000);
+  assert(queued.signal.aborted, 'After admission, normal deadlines apply.');
+  queued.stop();
   const monitor = createMonitor(policy, parent.signal);
   monitor.start();
   tick(600_000);

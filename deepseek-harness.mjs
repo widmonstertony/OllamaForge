@@ -305,7 +305,7 @@ function environment() {
 function harnessArgs(profile, extra = []) {
   const transportURL = new URL('./deepseek-inference-fetch.mjs', import.meta.url).href;
   const preload = `import { installLocalInferenceFetch } from ${JSON.stringify(transportURL)};
-installLocalInferenceFetch(new URL(${JSON.stringify(pathToFileURL(SETTINGS).href)}));`;
+installLocalInferenceFetch(new URL(${JSON.stringify(pathToFileURL(SETTINGS).href)}), ${profile === 'web'});`;
   return ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, BIN, profile,
     '--patch', PATCH, '--patch', path.join(RUNTIME, `${profile}-guard.patch.yml`), ...extra];
 }

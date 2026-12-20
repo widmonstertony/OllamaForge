@@ -24,10 +24,12 @@ export function webTimeoutPatch(providers) {
 
 export function createMonitor(policy, signal) {
   const controller = new AbortController();
+  let queueTimer;
   let timer, decoding = false, stopped = false;
   const counts = new Map();
   function stop() {
     stopped = true;
+    clearTimeout(queueTimer);
     clearTimeout(timer);
     signal.removeEventListener('abort', stop);
   }
@@ -44,7 +46,25 @@ export function createMonitor(policy, signal) {
   }
   signal.addEventListener('abort', stop, { once: true });
   return {
-    signal: controller.signal, start: reset, stop,
+    signal: controller.signal, stop,
+    start(queued) {
+      reset();
+      if (!queued) return;
+      // A queued request has no worker yet. Stop polling on admission,
+      // progress, a failed probe, or a router without queue reporting.
+      let wasQueued = false;
+      const check = async () => {
+        if (stopped || decoding || signal.aborted || controller.signal.aborted) return;
+        const waiting = await queued().catch(() => false);
+        if (stopped || decoding || signal.aborted || controller.signal.aborted) return;
+        if (waiting || wasQueued) reset();
+        if (!waiting) return;
+        wasQueued = true;
+        queueTimer = setTimeout(check, 15_000).unref();
+      };
+      clearTimeout(queueTimer);
+      queueTimer = setTimeout(check, 15_000).unref();
+    },
     chunk(chunk) {
       const text = chunk.type === 'tool-call-delta' ? chunk.argumentsDelta
         : ['text-delta', 'reasoning-delta'].includes(chunk.type) ? chunk.text : undefined;
@@ -87,11 +107,11 @@ function observeProgress(response, monitor) {
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
-export function monitoredFetch(fetch, input, options, dispatcher) {
+export function monitoredFetch(fetch, input, options, dispatcher, queued) {
   const monitor = requests.getStore();
   if (!monitor) return fetch(input, options);
   const signal = options.signal ? AbortSignal.any([options.signal, monitor.signal]) : monitor.signal;
-  monitor.start();
+  monitor.start(queued);
   return fetch(input, { ...options, dispatcher, signal }).then(response => observeProgress(response, monitor));
 }
 

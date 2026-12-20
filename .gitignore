@@ -146,6 +146,8 @@ macos/*
 !macos/flash-next.json
 !macos/flash-next.files
 !macos/flash-next.mjs
+!macos/harness-worker.mjs
+!test-harness-worker.mjs
 !macos/install-flash-next.py
 !macos/test_flash_next.py
 !test-flash-next.mjs

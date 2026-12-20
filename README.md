@@ -431,6 +431,19 @@ retaining previous tool results. The composer flags the retry. A second stall
 ends the attempt and preserves the session. Harness, shared model services
 and Codex keep running.
 
+On Apple Silicon with the updated Flash Next router, Harness Web uses a private
+Ollama or Sushi child on a dynamic loopback port behind `11441`. Queued calls
+cannot retire another request's worker. On an abandoned inference or HTTP 5xx,
+the serial router retires its private process before serving the next request.
+An authorized retry starts the original model and checks its listener and model
+ID. A manual stop never schedules a retry. Idle workers exit after two minutes.
+The `harness` section of `/health` reports readiness, starts and retirements.
+
+If system Ollama already has the same model resident, Harness reuses it with
+request-only recovery. Other resident models and uncertain service state block
+private loading to protect existing jobs. Older routers and direct endpoints
+retain request-only recovery.
+
 On macOS a login agent can periodically run `node deepseek-harness.mjs recover`.
 If the Web process exited and its port is free, the saved runtime reopens.
 A local Web task interrupted during model generation can continue once in the

@@ -1,4 +1,5 @@
-// This file and flash-next.json are copied together into Application Support.
+// The installer copies this module, harness-worker.mjs and flash-next.json together.
+import { harnessWorker } from './harness-worker.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -120,7 +121,18 @@ async function forward(url, body, res, signal) {
   await pipeline(upstream, res);
 }
 
-export function createRouter(managed, runner = sushiRunner(managed), send = forward, idleMs = 120000) {
+async function systemModels() {
+  try { return (await get(ollama + '/api/ps')).models; }
+  catch (error) {
+    if (error.cause?.code === 'ECONNREFUSED') return [];
+    throw error; // An ambiguous system daemon state never authorizes a restart.
+  }
+}
+
+export function createRouter(managed, runner = sushiRunner(managed), send = forward, idleMs = 120000,
+  worker = harnessWorker({ folder: dir, flash, sushiArgs: serverArgs(os.homedir()) }),
+  sharedModels = systemModels) {
+  const waiting = new Set();
   let idle, active = 0, pending = Promise.resolve();
   function enqueue(fn) {
     const task = pending.then(fn);
@@ -134,7 +146,12 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
     }
     const route = req.url.split('?')[0];
     if (req.method === 'GET' && route === '/health') {
-      return json(res, 200, { service: 'ollamaforge-local', flash, context: selector.contextWindow, loaded: runner.loaded(), active });
+      return json(res, 200, { service: 'ollamaforge-local', flash, context: selector.contextWindow, loaded: runner.loaded(), active,
+        harness: worker.status(), queued: waiting.has(req.headers['x-ollamaforge-harness']) });
+    }
+    // Preserve older installations that serve the Codex catalog here too.
+    if (req.method === 'GET' && route === '/models' && fs.existsSync(path.join(dir, 'models.json'))) {
+      return json(res, 200, JSON.parse(fs.readFileSync(path.join(dir, 'models.json'))));
     }
     if (req.method === 'GET' && route === '/v1/models') {
       return json(res, 200, { object: 'list', data: [...managed, flash].map(id => ({ id, object: 'model', owned_by: 'local' })) });
@@ -157,19 +174,57 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
       data.tools = data.tools.filter(t => !['web_search', 'web_search_preview'].includes(t?.type));
       body = Buffer.from(JSON.stringify(data));
     }
+    const requestId = req.headers['x-ollamaforge-harness'];
+    const privateRequest = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(requestId);
+    if (privateRequest) waiting.add(requestId);
     const controller = new AbortController();
     res.once('close', () => controller.abort());
     active++;
     clearTimeout(idle);
     try {
       await enqueue(async () => {
+        waiting.delete(requestId);
         if (res.destroyed) return;
-        if (isFlash) await runner.start();
-        else await runner.stop();
-        if (!res.destroyed) await send((isFlash ? sushi : ollama) + route, body, res, controller.signal);
+        const signal = controller.signal;
+        if (!privateRequest) {
+          await worker.stop();
+          if (res.destroyed) return;
+          if (isFlash) await runner.start();
+          else await runner.stop();
+          if (!res.destroyed) await send((isFlash ? sushi : ollama) + route, body, res, signal);
+          return;
+        }
+        // This branch never unloads a model from the system Ollama daemon.
+        // When another client already has this exact model loaded, share it
+        // without acquiring any right to restart the daemon.
+        if (runner.loaded()) await runner.stop();
+        const loaded = await sharedModels();
+        if (res.destroyed) return;
+        if (loaded.length) {
+          await worker.stop();
+          if (!isFlash && loaded.some(m => m.name === data.model)) {
+            if (!res.destroyed) await send(ollama + route, body, res, signal);
+            return;
+          }
+          return json(res, 409, { error: { message: 'Shared Ollama is busy. Its models were left untouched.' } });
+        }
+        const url = await worker.start(data.model, signal);
+        try {
+          if (!res.destroyed) await send(url + route, body, res, signal);
+        } finally {
+          // An abandoned inference must not block the next queue entry. A
+          // normal response also emits 'close', so check whether the complete response was sent.
+          // No request is replayed here. Only Harness can authorize a retry.
+          if (!res.writableEnded || res.statusCode >= 500) await worker.stop(true);
+        }
       });
     } finally {
-      if (--active === 0 && runner.loaded()) idle = setTimeout(() => enqueue(runner.stop), idleMs).unref();
+      waiting.delete(requestId);
+      if (--active === 0 && (runner.loaded() || worker.status().loaded)) {
+        idle = setTimeout(() => enqueue(async () => {
+          if (active === 0) { await worker.stop(); await runner.stop(); }
+        }), idleMs).unref();
+      }
     }
   }
   const server = http.createServer((req, res) => serve(req, res).catch(error => {
@@ -177,6 +232,12 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
     if (!res.headersSent) json(res, 503, { error: { message: error.message } });
     else res.destroy();
   }));
+  server.shutdown = async () => {
+    server.close();
+    await pending;
+    await worker.stop();
+    await runner.stop();
+  };
   server.on('close', () => clearTimeout(idle));
   return server;
 }
@@ -189,8 +250,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const runner = sushiRunner(managed);
     const server = createRouter(managed, runner).listen(11441, host);
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
-      server.close();
-      await runner.stop();
+      await server.shutdown();
       process.exit(0);
     });
   }

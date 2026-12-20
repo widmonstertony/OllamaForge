@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { BACKSTOP_MS, monitoredFetch } from './deepseek-stall.mjs';
 import { createRequire } from 'node:module';
 
@@ -54,14 +55,29 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
         options.body = JSON.stringify(body);
       }
     }
-    return monitoredFetch(fetch, input, options, monitoredDispatcher);
+    let queued;
+    if (connection.privateWorker && routes.get(url) === 'http://127.0.0.1:11441/v1') {
+      const requestId = randomUUID();
+      const headers = new Headers(options.headers);
+      headers.set('x-ollamaforge-harness', requestId);
+      options.headers = headers;
+      queued = async () => {
+        const response = await fetch('http://127.0.0.1:11441/health', {
+          headers: { 'x-ollamaforge-harness': requestId }, signal: AbortSignal.timeout(2000), redirect: 'error',
+        });
+        const status = await response.json();
+        return status?.service === 'ollamaforge-local' && status.queued === true;
+      };
+    }
+    return monitoredFetch(fetch, input, options, monitoredDispatcher, queued);
   };
 }
 
-export function installLocalInferenceFetch(settingsURL) {
+export function installLocalInferenceFetch(settingsURL, web = false) {
   const connection = JSON.parse(fs.readFileSync(settingsURL));
   // The opt-in Flash Next router may serve the primary provider for this launch.
   if (connection.inferenceURL) connection.baseURL = connection.inferenceURL;
+  connection.privateWorker = web && process.platform === 'darwin';
   const require = createRequire(settingsURL);
   globalThis.fetch = localInferenceFetch(connection, require('undici'), globalThis.fetch);
 }
