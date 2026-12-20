@@ -48,6 +48,8 @@
 !test-deepseek-latency.mjs
 !deepseek-restart-guard.mjs
 !deepseek-turn-resume.mjs
+!deepseek-stall.mjs
+!test-deepseek-stall.mjs
 !test-deepseek-turn-resume.mjs
 !deepseek-shell-loop-guard.mjs
 !strata-assistants.mjs

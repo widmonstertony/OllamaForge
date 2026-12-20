@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { BACKSTOP_MS, monitoredFetch } from './deepseek-stall.mjs';
 import { createRequire } from 'node:module';
 
 export const PRIMARY_LOCAL_PROVIDER = 'ollamaforge-local';
@@ -32,6 +33,7 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
     && Number.isInteger(connection.contextWindow) && connection.contextWindow > 0;
   // The SDK owns cancellation and retries. The HTTP parser must not cut off
   // cold starts or long prefills before those configured deadlines.
+  const monitoredDispatcher = new Agent({ headersTimeout: BACKSTOP_MS + 5000, bodyTimeout: BACKSTOP_MS + 5000 });
   const dispatcher = new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: INFERENCE_TIMEOUT_MS + 5_000 });
   // The KV4 worker sends SSE comments during prefill. They count as wire
   // progress for Undici even though Harness only sees generated model events.
@@ -52,7 +54,7 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
         options.body = JSON.stringify(body);
       }
     }
-    return fetch(input, options);
+    return monitoredFetch(fetch, input, options, monitoredDispatcher);
   };
 }
 

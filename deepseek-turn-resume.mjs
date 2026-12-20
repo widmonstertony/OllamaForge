@@ -3,7 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicWrite } from './ollama-chatgpt-hybrid.mjs';
-import { localProvider } from './deepseek-inference-fetch.mjs';
+import { monitoredStream, stallPolicy, STALL_CODE } from './deepseek-stall.mjs';
+import { localProvider, MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-turn-resume';
 export const inject = ['sessionController', 'sessions', 'tools', 'llm', 'agents'];
@@ -62,6 +63,7 @@ export function recoveryPlan(events, receipt) {
   const pending = new Map(), completed = [], jobs = new Set(), approvals = new Set();
   const requested = new Set();
   for (const { type, data } of turn) {
+    if (type === 'llm/retry' && data.failure?.code === STALL_CODE) return;
     if (type === 'turn/end' || type === 'model/selection' || type === 'agent-preset/selected') return;
     if (type === 'agent/inbox/spliced' && data.inserted?.some(m => m.source?.kind === 'user')) return;
     if (type === 'tool/call') {
@@ -121,7 +123,7 @@ export function apply(ctx) {
   installResume(ctx, runtime, process.env.OLLAMAFORGE_WEB_RECOVER === '1');
 }
 
-export function installResume(ctx, runtime, fromRecovery) {
+export function installResume(ctx, runtime, fromRecovery, policyFor = stallPolicy) {
   const dir = path.join(runtime, 'pending-turns');
   const paused = () => fs.existsSync(path.join(runtime, 'web.paused'));
   const active = new Map(), recovering = new WeakMap();
@@ -139,10 +141,16 @@ export function installResume(ctx, runtime, fromRecovery) {
     const agent = ctx.agents.get(options.sessionId);
     if (!agent || agent.status !== 'running') return next();
     const session = agent.session;
+    const policy = () => {
+      let tokens;
+      try { tokens = ctx.get('tokenMeter')?.measure(session)?.totalTokens; }
+      catch { /* Unknown input sizes get the longer prefill budget. */ }
+      return policyFor(tokens, options.model === MLX_KV4_MODEL);
+    };
     const recovery = recovering.get(session);
     if (recovery) {
       if (options.provider !== recovery.provider || options.model !== recovery.model) throw Error('Recovery model changed.');
-      return next();
+      return monitoredStream(next, options.signal, policy(), () => false);
     }
     if (!localProvider(options.provider) || session.header.delegationDepth || session.header.isSeeded) return next();
     return (async function* () {
@@ -156,20 +164,28 @@ export function installResume(ctx, runtime, fromRecovery) {
       const requestId = events.findLast(e => e.type === 'user/message' && e.data.source?.kind === 'user')?.data.source.rpcId;
       const receipt = { id: session.id, turn: step?.turn, step: step?.step, count: events.length,
         provider: options.provider, model: options.model, requestId };
-      if (paused() || agent.inbox.hasPending || !recoveryPlan(events, receipt)) {
-        yield* next();
+      const completed = recoveryPlan(events, receipt);
+      if (paused() || agent.inbox.hasPending || !completed) {
+        yield* monitoredStream(next, signal, policy(), () => false);
         return;
       }
       const disarm = () => { if (active.get(session.id) === receipt) clear(session.id); };
       try { atomicWrite(file(session.id), JSON.stringify(receipt)); }
       catch {
         ctx.logger?.warn?.('Could not save a continuation receipt. Leaving this request unarmed.');
-        yield* next();
+        yield* monitoredStream(next, signal, policy(), () => false);
         return;
       }
       active.set(session.id, receipt);
       signal.addEventListener('abort', disarm, { once: true });
-      try { yield* next(); }
+      try {
+        yield* monitoredStream(next, signal, policy(), () => {
+          if (paused() || agent.inbox.hasPending || active.get(session.id) !== receipt || signal.aborted) return false;
+          const guard = replayGuard(completed, session.header.cwd);
+          recovering.set(session, { ...receipt, guard });
+          return true;
+        });
+      }
       finally {
         signal.removeEventListener('abort', disarm);
         disarm();

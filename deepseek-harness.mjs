@@ -6,6 +6,7 @@ import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
 import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
+import { webTimeoutPatch } from './deepseek-stall.mjs';
 import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 
 export const DSH_VERSION = '0.2.1-rc.2';
@@ -385,7 +386,7 @@ export async function connectHarness(options) {
   const patch = JSON.stringify(await buildLaunchPatch(connection), null, 2) + '\n';
   const sourceHash = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-stall.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-compaction.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-migrate-session.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
@@ -449,6 +450,7 @@ export async function connectHarness(options) {
     }
     if (profile === 'web') {
       if (process.platform === 'darwin') {
+        guards.push(webTimeoutPatch(JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers));
         guards[0].inject.push('ollamaforgeTurnResumeReady');
         guards.push({ insert: [{ id: 'ollamaforge-turn-resume', name: pathToFileURL(path.join(ROOT, 'deepseek-turn-resume.mjs')).href }] });
       }

@@ -32,6 +32,7 @@ for (const patch of [{ provider: 'cloud' }, { model: 'other' }, { requestId: 'ol
   assert.equal(recoveryPlan(events, { ...receipt, ...patch }), undefined);
 }
 for (const [type, data] of [
+  ['llm/retry', { failure: { code: 'OLLAMAFORGE_STALL' } }],
   ['approval/asked', { id: 'waiting' }], ['job/registered', { jobId: 'active' }],
   ['agent/inbox/spliced', { inserted: [{ source: { kind: 'user' } }] }],
   ['tool/call', { callId: 'other', name: 'write', step: 1 }],

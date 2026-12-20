@@ -416,6 +416,21 @@ connection settings are unchanged.
 The Web composer shows the current step, tool outcomes and elapsed time.
 A warning after 90 seconds without progress leaves the task running.
 
+On macOS, Harness monitors local model requests in regular top-level Web
+sessions. Before generation, the inactivity limit is 10 minutes, 20 minutes
+for inputs estimated at 32K tokens or more or of unknown size, and 40 minutes
+for MLX KV4. During generation the limit is three minutes. Each limit has
+a further 30-second grace period. Text, reasoning, tool argument fragments
+and increasing prefill or generation counters reset the timer. Empty pings
+and repeated counters do not. Time spent running tools is excluded. A backend
+that reports no progress at all can still time out during genuine work.
+
+On expiry, Harness cancels just that inference request. Eligible turns follow
+the continuation safeguards below and retry the current step at most once,
+retaining previous tool results. The composer flags the retry. A second stall
+ends the attempt and preserves the session. Harness, shared model services
+and Codex keep running.
+
 On macOS a login agent can periodically run `node deepseek-harness.mjs recover`.
 If the Web process exited and its port is free, the saved runtime reopens.
 A local Web task interrupted during model generation can continue once in the

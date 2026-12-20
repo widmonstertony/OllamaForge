@@ -65,6 +65,7 @@ window.__ModuleLoader__.load({
           case 'compaction/start': phase('compacting', event); break;
           case 'compaction/end': phase('starting', event); break;
           case 'llm/retry':
+            if (d.failure?.code === 'OLLAMAFORGE_STALL') state.stallRetry = true;
             state.retryReason = shortText(d.reason?.message ?? d.failure?.message ?? d.reason);
             phase('retrying', event);
             break;
@@ -140,6 +141,7 @@ window.__ModuleLoader__.load({
         primary += ` · 当前阶段 ${duration(now - (state.phaseSince ?? state.started))}`;
       }
       const lines = [state.resumed ? '异常恢复后自动续跑 · ' + primary : primary];
+      if (state.stallRetry) lines.push('检测到推理停滞，已在原步骤自动重试一次。');
       if (active && now - state.activityAt >= STALE_MS) {
         lines.push(`已 ${duration(now - state.activityAt)} 没收到新的进度，当前无法确认模型或工具是否仍在推进。`);
       }
