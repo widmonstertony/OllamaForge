@@ -1,44 +1,11 @@
 // The HTTP event loop can hang while launchd still sees a live process.
 // Keep the watchdog and the managed model handles outside that event loop.
-import { execFile, fork } from 'node:child_process';
+import { fork } from 'node:child_process';
 import http from 'node:http';
-import { promisify } from 'node:util';
+import { inspectListener } from './tcp-listener.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const run = promisify(execFile);
 const host = '127.0.0.1';
-
-export function quietSockets(report, pid, port) {
-  // Check both ends, including connections waiting in the listener backlog.
-  // A timed-out probe can leave CLOSE_WAIT on the frozen server.
-  let owner, name, listener = false, pending = false;
-  for (const line of report.split('\n')) {
-    if (line.startsWith('p')) owner = Number(line.slice(1));
-    if (line.startsWith('f')) {
-      if (pending) return false;
-      pending = true;
-      name = undefined;
-    }
-    if (line.startsWith('n')) name = line.slice(1);
-    if (line.startsWith('TST=')) {
-      if (!pending || !name) return false;
-      pending = false;
-      const state = line.slice(4);
-      if (state === 'LISTEN') {
-        if (owner !== pid || name !== host + ':' + port || listener) return false;
-        listener = true;
-      } else if (!['CLOSE_WAIT', 'TIME_WAIT', 'LAST_ACK', 'CLOSED', 'FIN_WAIT_1', 'FIN_WAIT_2'].includes(state)) return false;
-    }
-  }
-  return listener && !pending;
-}
-
-async function quiet(pid, port) {
-  try {
-    const { stdout, stderr } = await run('/usr/sbin/lsof', ['-nP', '-iTCP:' + port, '-FpnT'], { timeout: 3000 });
-    return !stderr && quietSockets(stdout, pid, port);
-  } catch { return false; }
-}
 
 function probe(pid, port, timeout) {
   // A one-shot socket prevents a failed probe from reconnecting in a pool
@@ -97,7 +64,7 @@ export function remoteModels() {
 }
 
 export function supervise({ script, port, managed, flash, runner, worker,
-  interval = 5000, timeout = 2500, grace = 10_000, isQuiet = quiet, onStart = () => {} }) {
+  interval = 5000, timeout = 2500, grace = 10_000, isQuiet = inspectListener, onStart = () => {} }) {
   let child, ended, closing = false, generation = 0, replacements = [];
   const lifetime = new AbortController();
   const pause = ms => delay(ms, undefined, { signal: lifetime.signal }).catch(() => {});

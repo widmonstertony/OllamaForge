@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRouter, serverArgs } from './macos/flash-next.mjs';
+import { inspectListener } from './macos/tcp-listener.mjs';
 import { commandFor, harnessWorker } from './macos/harness-worker.mjs';
 import spec from './macos/flash-next.json' with { type: 'json' };
 
@@ -27,7 +28,12 @@ http.createServer(async (req, res) => {
 const children = [];
 const worker = harnessWorker(config, {
   command: (_, model, port) => ({ binary: process.execPath, args: ['-e', fixture, model, String(port)] }),
-  verify: async child => { children.push(child); return true; },
+  verify: async (child, port) => {
+    children.push(child);
+    if (process.platform !== 'darwin') return true;
+    assert(!await inspectListener(process.pid, port, false), 'The parent cannot claim the worker listener.');
+    return inspectListener(child.pid, port, false);
+  },
   graceMs: 80, readyMs: 5000,
 });
 const { promise: admitted, resolve: entered } = Promise.withResolvers();

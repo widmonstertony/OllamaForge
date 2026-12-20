@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { quietSockets, remoteModels, supervise } from './macos/router-watchdog.mjs';
+import { checkListener, inspectListener, listenerInspector } from './macos/tcp-listener.mjs';
+import { remoteModels, supervise } from './macos/router-watchdog.mjs';
 import { createRouter } from './macos/flash-next.mjs';
 import { monitoredFetch, monitoredStream, ROUTER_CODE } from './deepseek-stall.mjs';
 
@@ -25,12 +26,43 @@ if (process.argv[2] === 'router-child') {
   server.listen(Number(process.argv[3]), host);
   process.once('SIGTERM', async () => { await server.shutdown(); process.exit(); });
 } else {
-  const listening = 'p123\nf1\nn127.0.0.1:11771\nTST=LISTEN\n';
-  assert(quietSockets(listening, 123, 11771));
-  for (const report of ['', listening.replace('p123', 'p456'), listening + 'p222\nTST=ESTABLISHED\n',
-    listening + 'f7\nn127.0.0.1:11771\n', listening + 'TST=SYN_SENT\n', listening + 'TST=UNKNOWN\n']) {
-    assert(!quietSockets(report, 123, 11771));
+  const header = 'Proto Recv-Q Send-Q  Local Address   Foreign Address   (state) rxbytes txbytes rhiwat shiwat process:pid state\n';
+  const listen = 'tcp4 0 0 127.0.0.1.11771 *.* LISTEN 0 0 131072 131072 node:123 00100\n';
+  const listening = header + listen;
+  const active = 'tcp4 0 0 127.0.0.1.11771 127.0.0.1.50000 ESTABLISHED 0 0 0 0 node:123 0\n';
+  const peer = 'tcp4 0 0 127.0.0.1.50000 127.0.0.1.11771 ESTABLISHED 0 0 0 0 node:777 0\n';
+  const quiet = report => checkListener(report, 123, 11771, true);
+  assert(quiet(listening));
+  assert(quiet(listening.replace('process:pid', 'pid').replace('node:123', '123')));
+  assert(quiet(listening + active.replace('ESTABLISHED', 'CLOSE_WAIT')));
+  assert(quiet(listening + peer.replace('ESTABLISHED', 'TIME_WAIT')));
+  assert(checkListener(listening + active, 123, 11771, false));
+  for (const report of ['', listen, listening.trimEnd(), listening + listen,
+    listening.replace('node:123', 'node:1234'), listening.replace('process:pid', 'unknown'),
+    listening + active, listening + peer, listening + peer.replace('ESTABLISHED', 'SYN_SENT'),
+    listening + active.replace('ESTABLISHED', 'UNKNOWN'), listening + 'tcp4 0 0 127.0.0.1.11771\n']) {
+    assert(!quiet(report));
   }
+
+  // Simulate an uninterruptible query: even killing it produces no exit
+  // event. A later check must still run and must use a new snapshot.
+  let late, killed = false;
+  const inspect = listenerInspector((file, args, options, callback) => {
+    assert.equal(file, '/usr/sbin/netstat');
+    if (!late) late = callback;
+    else queueMicrotask(() => callback(null, listening, ''));
+    return { kill: () => { killed = true; }, unref() {} };
+  }, 50);
+  const start = performance.now();
+  assert.equal(await inspect(123, 11771), false);
+  assert(killed && performance.now() - start < 1000);
+  assert.equal(await inspect(123, 11771), true);
+  late(null, listening, '');
+  for (const result of [[Error('failed'), listening, ''], [null, listening, 'incomplete']]) {
+    const failed = listenerInspector((file, args, options, callback) => queueMicrotask(() => callback(...result)));
+    assert.equal(await failed(123, 11771), false);
+  }
+  console.log('PASS: macOS TCP ownership, live connections, incomplete snapshots and a non-exiting query.');
   if (process.platform === 'darwin') await exerciseRouter();
 }
 
@@ -42,7 +74,10 @@ async function exerciseRouter() {
   const url = 'http://' + host + ':' + port;
   const children = [];
   let starts = 0;
+  let timedOut = false;
+  const hung = listenerInspector(() => ({ kill() { timedOut = true; }, unref() {} }), 100);
   const service = supervise({
+    isQuiet: (pid, port) => timedOut ? inspectListener(pid, port) : hung(pid, port),
     script: fileURLToPath(import.meta.url), port, managed, interval: 100, timeout: 110, grace: 120,
     worker: { status: () => ({ starts }), start: async () => { starts++; return 'local'; }, stop: async () => {} },
     runner: { stop: async () => {}, loaded: () => false },
@@ -61,6 +96,7 @@ async function exerciseRouter() {
     }
     const initial = (await health()).router;
     assert.equal(initial.generation, 1);
+    assert(await inspectListener(initial.pid, port), 'The idle HTTP listener belongs to the router.');
     const codex = request('codex');
     await delay(80);
     const queued = request('soft');
@@ -72,7 +108,9 @@ async function exerciseRouter() {
     const held = await request('blocked', protect.signal);
     const reader = held.body.getReader();
     assert.equal(new TextDecoder().decode((await reader.read()).value), 'before ');
+    assert(!await inspectListener(initial.pid, port), 'Live TCP connections must veto replacement.');
     await delay(2100);
+    assert(timedOut, 'The first connection check should have timed out.');
     assert.equal(children.length, 1, 'an open Codex stream vetoes router replacement');
     assert.equal(children[0].signalCode, null);
     protect.abort();

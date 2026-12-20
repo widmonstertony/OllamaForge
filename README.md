@@ -450,8 +450,12 @@ grace period, replacement requires continued failure, two checks showing the
 owned listener with no live clients, and no model lifecycle operation in
 flight. An open Codex connection or an inconclusive socket check defers
 replacement. Inspect `router.pid` and `router.generation` at
-`http://127.0.0.1:11441/health`. Deploy the router and `router-watchdog.mjs`
-together.
+`http://127.0.0.1:11441/health`. The router and private workers
+check the macOS TCP table with `netstat`. Each lookup has an independent
+two-second deadline. A timeout or incomplete result cannot authorize a
+restart. The supervisor continues polling and ignores late results.
+Deploy the router, `router-watchdog.mjs`, `harness-worker.mjs` and
+`tcp-listener.mjs` together.
 
 Harness Web probes every 15 seconds during local inference. Three failed
 probes without inference progress release its connection. It waits up to

@@ -1,4 +1,4 @@
-// The installer copies this module, harness-worker.mjs and flash-next.json together.
+// The installer copies this module and its local dependencies together.
 import { remoteModels, supervise } from './router-watchdog.mjs';
 import { harnessWorker } from './harness-worker.mjs';
 import http from 'node:http';

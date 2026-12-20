@@ -4,13 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
-import { spawn, execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { promisify } from 'node:util';
+import { inspectListener } from './tcp-listener.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const host = '127.0.0.1';
-const execute = promisify(execFile);
 
 async function freePort() {
   const socket = net.createServer().listen(0, host);
@@ -22,9 +21,7 @@ async function freePort() {
 
 async function ownsListener(child, port) {
   // A different app may have won the bind race after freePort().
-  const { stdout } = await execute('/usr/sbin/lsof',
-    ['-nP', '-a', '-p', String(child.pid), '-iTCP@127.0.0.1:' + port, '-sTCP:LISTEN', '-t'], { timeout: 2500 });
-  return stdout.trim() === String(child.pid);
+  return inspectListener(child.pid, port, false);
 }
 
 export function commandFor({ folder, sushiArgs, flash }, model, port) {
