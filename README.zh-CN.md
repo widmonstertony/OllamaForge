@@ -393,6 +393,15 @@ macOS 版 Harness 会单独监测本地 Web 主会话的模型请求。首个输
 客户端仍保持连接时会推迟重启。无法确认连接状态时也会等待。可查看
 `http://127.0.0.1:11441/health` 的 `router.pid` 和 `router.generation` 核对进程变化。
 
+控制器将探测工作交给单独的监控进程。发出探测后 5 秒未收到回报时先唤醒监控，再等
+5 秒仍无回应时只替换监控。监控失联不会计为路由故障。若一分钟内监控连续退出三次，
+会等到最近一分钟的退出次数降至三次以下再启动。可在健康检查中查看 `monitor.pid`、
+`monitor.generation` 和 `monitor.state`。
+
+通过 launchd 启动时，路由也会检查控制器心跳。连续三次未收到心跳时先唤醒控制器。
+连续六次失联后，只有没有连接、排队任务、专用模型或模型启停操作，并通过两次端口
+空闲检查时，才会让 launchd 重新拉起控制器。
+
 Harness Web 在本地推理期间每隔 15 秒探测路由。连续三次探测失败且推理没有进展时，
 它断开自己的请求，最多等待约两分钟。确认路由恢复后，符合条件的任务在原步骤重试一次。
 手动停止、存在不确定的工具操作或路由未及时恢复时不会继续提交请求。监控进程本身
@@ -400,7 +409,7 @@ Harness Web 在本地推理期间每隔 15 秒探测路由。连续三次探测�
 
 路由和专用模型进程通过 `netstat` 读取 macOS TCP 状态表，无需调用 `lsof`。每次查询
 最多等待 2 秒，超时或返回不完整时不会据此重启路由。监控会继续检查并忽略迟到的结果。
-部署时请同时更新路由脚本、`router-watchdog.mjs`、`harness-worker.mjs` 和 `tcp-listener.mjs`。
+部署时请同时更新路由脚本、`router-watchdog.mjs`、`router-monitor.mjs`、`harness-worker.mjs` 和 `tcp-listener.mjs`。
 
 macOS 可通过登录代理定期运行 `node deepseek-harness.mjs recover`。
 仅在 Web 进程退出且端口空闲时重新启动。若本地任务在等待模型或生成回复时中断，

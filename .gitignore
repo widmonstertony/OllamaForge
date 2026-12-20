@@ -148,8 +148,10 @@ macos/*
 !macos/flash-next.mjs
 !macos/harness-worker.mjs
 !macos/router-watchdog.mjs
+!macos/router-monitor.mjs
 !macos/tcp-listener.mjs
 !test-router-watchdog.mjs
+!test-router-monitor.mjs
 !test-harness-worker.mjs
 !macos/install-flash-next.py
 !macos/test_flash_next.py

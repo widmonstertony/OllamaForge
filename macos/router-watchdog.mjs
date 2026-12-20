@@ -1,37 +1,92 @@
 // The HTTP event loop can hang while launchd still sees a live process.
 // Keep the watchdog and the managed model handles outside that event loop.
 import { fork } from 'node:child_process';
-import http from 'node:http';
 import { inspectListener } from './tcp-listener.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const host = '127.0.0.1';
-
-function probe(pid, port, timeout) {
-  // A one-shot socket prevents a failed probe from reconnecting in a pool
-  // and looking like a live client during the external connection check.
-  return new Promise(resolve => {
-    const request = http.get({ host, port, path: '/health', agent: false, signal: AbortSignal.timeout(timeout) }, response => {
-      let data = '';
-      response.on('error', () => resolve(false));
-      response.on('data', part => { data += part; if (data.length > 8192) request.destroy(Error('Invalid health response')); });
-      response.on('end', () => {
-        try {
-          const status = JSON.parse(data);
-          resolve(response.statusCode === 200 && status.service === 'ollamaforge-local' && status.router?.pid === pid);
-        } catch { resolve(false); }
-      });
+// A missing monitor reply is inconclusive, never evidence against the router.
+// Only the fork handle can be signalled. The HTTP process and model handles
+// stay in place across monitor generations.
+function monitorProcess({ port, timeout, notify, script = new URL('./router-monitor.mjs', import.meta.url),
+  deadline = timeout + 2500, wakeGrace = 5000, onStart = () => {} }) {
+  let current, pending, generation = 0, sequence = 0, failures = [], closed = false;
+  function publish(state) {
+    notify({ state, generation, pid: current?.pid ?? null });
+  }
+  function lost(proc) {
+    if (current !== proc) return;
+    current = undefined;
+    pending?.finish(null);
+    if (!closed) {
+      failures.push(performance.now());
+      publish(failures.length >= 3 ? 'backoff' : 'restarting');
+    }
+  }
+  function retire(proc) {
+    if (!proc || current !== proc) return;
+    // Do not let a delayed OS exit notification stall future checks.
+    lost(proc);
+    proc.kill('SIGKILL');
+  }
+  function launch() {
+    const now = performance.now();
+    failures = failures.filter(t => now - t < 60_000);
+    if (closed || failures.length >= 3) return;
+    const proc = current = fork(script, [], { execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    generation++;
+    publish('starting');
+    proc.once('exit', () => lost(proc));
+    proc.once('disconnect', () => retire(proc));
+    proc.on('error', () => { if (!proc.pid) lost(proc); });
+    proc.on('message', message => {
+      if (current !== proc || !pending || message?.id !== pending.id || typeof message.healthy !== 'boolean') return;
+      publish('ready');
+      pending.finish(pending.waking ? null : message.healthy);
     });
-    request.on('error', () => resolve(false));
-  });
+    onStart(proc);
+  }
+  function check(pid) {
+    if (!current) launch();
+    const proc = current;
+    if (!proc?.connected || closed) return null;
+    return new Promise(resolve => {
+      const id = ++sequence;
+      const finish = value => {
+        clearTimeout(timer);
+        pending = undefined;
+        resolve(value);
+      };
+      let timer = setTimeout(() => {
+        pending.waking = true;
+        publish('waking');
+        proc.kill('SIGCONT');
+        timer = setTimeout(() => retire(proc), wakeGrace);
+      }, deadline);
+      pending = { id, finish, waking: false };
+      proc.send({ id, pid, port, timeout });
+    });
+  }
+  function close() {
+    closed = true;
+    retire(current);
+  }
+  return { check, close, launch };
 }
 
 // The router can request only these lifecycle operations. The supervisor
 // retains the actual ChildProcess objects, never a PID from a file or HTTP.
 export function remoteModels() {
+  let monitor, beat = 0;
   let sequence = 0, loaded = false, status = { loaded: false, starts: 0, retirements: 0 };
   const pending = new Map();
   process.on('message', message => {
+    if (message.monitor) { monitor = message.monitor; return; }
+    if (message.pulse) {
+      beat++;
+      loaded = message.loaded;
+      status = message.status;
+      return;
+    }
     const request = pending.get(message.id);
     if (!request) return;
     pending.delete(message.id);
@@ -57,25 +112,70 @@ export function remoteModels() {
     }
   }
   return {
+    beat: () => beat,
+    idle: () => !pending.size && !loaded && !status.loaded,
     runner: { loaded: () => loaded, start: () => invoke('sushi'), stop: () => invoke('release') },
-    worker: { status: () => status, start: (model, signal) => invoke('private', model, signal),
+    worker: { status: () => status, monitor: () => monitor, start: (model, signal) => invoke('private', model, signal),
       stop: failed => invoke('retire', failed) },
   };
 }
 
-export function supervise({ script, port, managed, flash, runner, worker,
-  interval = 5000, timeout = 2500, grace = 10_000, isQuiet = inspectListener, onStart = () => {} }) {
+// The launchd controller itself owns the model handles. Only its original
+// router child can wake it. A full relaunch requires confirmed inactivity.
+export function watchController({ port, models, idle, interval = 5000 }) {
+  const owner = process.ppid;
+  let last = 0, missed = 0, checking = false, stopped = false;
+  const linked = () => !stopped && owner > 1 && process.ppid === owner && process.connected;
+  const eligible = () => linked() && last === models.beat() && idle() && models.idle();
+  const timer = setInterval(async () => {
+    if (!linked() || checking || !models.beat()) return;
+    if (last !== models.beat()) {
+      last = models.beat();
+      missed = 0;
+      return;
+    }
+    if (++missed === 3) {
+      try { process.kill(owner, 'SIGCONT'); } catch { /* Parent exited. */ }
+    }
+    if (missed < 6 || !eligible()) return;
+    checking = true;
+    try {
+      if (!await inspectListener(process.pid, port)) return;
+      await delay(1000);
+      if (!eligible() || !await inspectListener(process.pid, port) || !eligible()) return;
+      console.warn('Idle launchd controller missed heartbeats. Requesting a clean relaunch.');
+      process.kill(owner, 'SIGKILL');
+    } catch { /* No verified takeover. Recheck on the next tick. */ }
+    finally { checking = false; }
+  }, interval);
+  timer.unref();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+export function supervise({ script, port, managed, flash, runner, worker, launchd = false, heartbeatMs = 5000,
+  monitorOptions = {}, interval = 5000, timeout = 2500, grace = 10_000, isQuiet = inspectListener, onStart = () => {} }) {
   let child, ended, closing = false, generation = 0, replacements = [];
+  let monitorStatus;
+  function notify(monitor) {
+    monitorStatus = monitor;
+    if (child?.connected && !closing) child.send({ monitor });
+  }
+  const monitor = monitorProcess({ ...monitorOptions, port, timeout, notify });
   const lifetime = new AbortController();
   const pause = ms => delay(ms, undefined, { signal: lifetime.signal }).catch(() => {});
   const done = (async () => {
     while (!closing) {
-      const proc = child = fork(script, ['router-child', String(port), String(++generation)], {
+      const proc = child = fork(script, ['router-child', String(port), String(++generation), ...(launchd ? ['launchd'] : [])], {
         execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       });
       const lifetimeOfChild = new AbortController();
       const rest = ms => delay(ms, undefined, { signal: AbortSignal.any([lifetime.signal, lifetimeOfChild.signal]) }).catch(() => {});
       let alive = true, busy;
+      const pulse = () => {
+        if (proc.connected && alive && !closing) proc.send({ pulse: true, loaded: runner.loaded(), status: worker.status() });
+      };
+      const heartbeat = launchd ? setInterval(pulse, heartbeatMs) : undefined;
+      if (launchd) pulse();
       ended = new Promise(resolve => {
         const finish = () => { alive = false; lifetimeOfChild.abort(); busy?.controller.abort(); resolve(); };
         proc.once('exit', finish);
@@ -105,12 +205,14 @@ export function supervise({ script, port, managed, flash, runner, worker,
         }
         if (alive && proc.connected) proc.send({ ...response, status: worker.status(), loaded: runner.loaded() });
       });
+      if (!monitorStatus) monitor.launch();
+      else notify(monitorStatus);
       onStart(proc);
       let misses = 0;
       while (alive && !closing) {
         await rest(interval);
         if (!alive || closing) break;
-        if (await probe(proc.pid, port, timeout)) { misses = 0; continue; }
+        if (await monitor.check(proc.pid) !== false) { misses = 0; continue; }
         if (!alive || closing || ++misses < 3) continue;
         if (misses === 3) {
           // A stopped process can resume existing streams in place.
@@ -121,7 +223,7 @@ export function supervise({ script, port, managed, flash, runner, worker,
         if (busy || !await isQuiet(proc.pid, port)) continue;
         await rest(Math.min(interval, 1000));
         if (!alive || closing || busy) continue;
-        if (await probe(proc.pid, port, timeout)) { misses = 0; continue; }
+        if (await monitor.check(proc.pid) !== false) { misses = 0; continue; }
         if (!alive || closing || busy || !await isQuiet(proc.pid, port)) continue;
         if (alive && !closing && !busy) {
           console.warn('Local router unresponsive with no live clients. Replacing the HTTP process.');
@@ -130,6 +232,7 @@ export function supervise({ script, port, managed, flash, runner, worker,
         }
       }
       await ended;
+      clearInterval(heartbeat);
       await busy?.task.catch(() => {});
       await worker.stop();
       await runner.stop();
@@ -144,6 +247,7 @@ export function supervise({ script, port, managed, flash, runner, worker,
     if (!closing) {
       closing = true;
       lifetime.abort();
+      monitor.close();
       child?.kill('SIGTERM');
     }
     await done;

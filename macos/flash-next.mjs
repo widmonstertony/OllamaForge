@@ -1,5 +1,5 @@
 // The installer copies this module and its local dependencies together.
-import { remoteModels, supervise } from './router-watchdog.mjs';
+import { remoteModels, supervise, watchController } from './router-watchdog.mjs';
 import { harnessWorker } from './harness-worker.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -148,7 +148,7 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
     const route = req.url.split('?')[0];
     if (req.method === 'GET' && route === '/health') {
       return json(res, 200, { service: 'ollamaforge-local', router: { pid: process.pid, generation }, flash, context: selector.contextWindow, loaded: runner.loaded(), active,
-        harness: worker.status(), queued: waiting.has(req.headers['x-ollamaforge-harness']) });
+        monitor: worker.monitor?.(), harness: worker.status(), queued: waiting.has(req.headers['x-ollamaforge-harness']) });
     }
     // Preserve older installations that serve the Codex catalog here too.
     if (req.method === 'GET' && route === '/models' && fs.existsSync(path.join(dir, 'models.json'))) {
@@ -233,6 +233,12 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
     if (!res.headersSent) json(res, 503, { error: { message: error.message } });
     else res.destroy();
   }));
+  let connections = 0;
+  server.on('connection', socket => {
+    connections++;
+    socket.once('close', () => connections--);
+  });
+  server.idle = () => active === 0 && connections === 0;
   server.shutdown = async () => {
     server.close();
     await pending;
@@ -250,15 +256,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const managed = new Set(JSON.parse(fs.readFileSync(path.join(dir, 'ollama.json'))));
     const script = fileURLToPath(import.meta.url);
     if (process.argv[2] === 'router-child' && process.send) {
-      const { runner, worker } = remoteModels();
+      const models = remoteModels();
+      const { runner, worker } = models;
+      const port = Number(process.argv[3]);
       const server = createRouter(managed, runner, forward, 120000, worker, systemModels, Number(process.argv[4]));
-      server.listen(Number(process.argv[3]), host);
+      server.listen(port, host);
+      const stopWatching = process.argv[5] === 'launchd' && watchController({ port, models, idle: server.idle });
       for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
+        if (stopWatching) stopWatching();
         await server.shutdown();
         process.exit(0);
       });
     } else {
-      const service = supervise({ script, port: 11441, managed, flash, runner: sushiRunner(managed),
+      const service = supervise({ script, launchd: process.ppid === 1, port: 11441, managed, flash, runner: sushiRunner(managed),
         worker: harnessWorker({ folder: dir, flash, sushiArgs: serverArgs(os.homedir()) }) });
       for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.close());
       await service.done;

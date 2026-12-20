@@ -454,7 +454,19 @@ replacement. Inspect `router.pid` and `router.generation` at
 check the macOS TCP table with `netstat`. Each lookup has an independent
 two-second deadline. A timeout or incomplete result cannot authorize a
 restart. The supervisor continues polling and ignores late results.
-Deploy the router, `router-watchdog.mjs`, `harness-worker.mjs` and
+
+The controller asks a separate monitor to check the router. With no reply
+within five seconds it wakes the monitor, then replaces only that process
+if five more seconds pass without a reply. A missed monitor reply never
+counts against the router. After three monitor losses within a minute,
+restarts pause until the oldest loss leaves that window. The health response
+reports `monitor.pid`, `monitor.generation` and `monitor.state`.
+
+For launchd installs the router also checks controller heartbeats. It tries
+a wake after three missed intervals. After six it can let launchd relaunch
+the controller only with no connected clients, pending requests, managed
+models or lifecycle calls and two successful idle listener checks.
+Deploy the router, `router-watchdog.mjs`, `router-monitor.mjs`, `harness-worker.mjs` and
 `tcp-listener.mjs` together.
 
 Harness Web probes every 15 seconds during local inference. Three failed
