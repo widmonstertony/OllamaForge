@@ -1,9 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 // The preload and the Web plugin share one module in the Harness process.
 // Only the HTTP request created by this model stream gets its cancellation signal.
 const requests = new AsyncLocalStorage();
 export const STALL_CODE = 'OLLAMAFORGE_STALL';
+export const ROUTER_CODE = 'OLLAMAFORGE_ROUTER_RECOVERED';
 export const BACKSTOP_MS = 60 * 60_000;
 
 export function stallPolicy(tokens, kv4) {
@@ -18,13 +20,14 @@ export function webTimeoutPatch(providers) {
   return { id: 'llm-pi-ai', config: { providers: Object.fromEntries(Object.entries(providers).map(([id, profile]) => {
     const codes = profile.retryPolicy.retryableCodes ?? ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'];
     return [id, { ...profile, timeoutMs: BACKSTOP_MS, streamIdleTimeoutMs: BACKSTOP_MS,
-      retryPolicy: { ...profile.retryPolicy, retryableCodes: [...codes, STALL_CODE] } }];
+      retryPolicy: { ...profile.retryPolicy, retryableCodes: [...codes, STALL_CODE, ROUTER_CODE] } }];
   })) } };
 }
 
 export function createMonitor(policy, signal) {
   const controller = new AbortController();
-  let queueTimer;
+  let queueTimer, unavailable;
+  let progress = 0;
   let timer, decoding = false, stopped = false;
   const counts = new Map();
   function stop() {
@@ -50,31 +53,57 @@ export function createMonitor(policy, signal) {
     start(queued) {
       reset();
       if (!queued) return;
-      // A queued request has no worker yet. Stop polling on admission,
-      // progress, a failed probe, or a router without queue reporting.
-      let wasQueued = false;
+      // The router can hang after the first token. Probe for the entire
+      // request. Healthy slow models and queued requests keep their budgets.
+      const interval = policy.probeMs ?? 15_000;
+      let wasQueued = false, misses = 0, seen = progress;
+      const inactive = () => stopped || signal.aborted || controller.signal.aborted;
       const check = async () => {
-        if (stopped || decoding || signal.aborted || controller.signal.aborted) return;
-        const waiting = await queued().catch(() => false);
-        if (stopped || decoding || signal.aborted || controller.signal.aborted) return;
-        if (waiting || wasQueued) reset();
-        if (!waiting) return;
-        wasQueued = true;
-        queueTimer = setTimeout(check, 15_000).unref();
+        if (inactive()) return;
+        try {
+          const waiting = await queued();
+          if (inactive()) return;
+          misses = 0;
+          if (!decoding && (waiting || wasQueued)) reset();
+          wasQueued = waiting;
+        } catch {
+          if (inactive()) return;
+          misses = progress === seen ? misses + 1 : 0;
+          if (misses >= 3) {
+            unavailable = queued;
+            controller.abort(Error('Local router unavailable'));
+            return;
+          }
+        }
+        seen = progress;
+        queueTimer = setTimeout(check, interval).unref();
       };
       clearTimeout(queueTimer);
-      queueTimer = setTimeout(check, 15_000).unref();
+      queueTimer = setTimeout(check, interval).unref();
+    },
+    get routerLost() { return Boolean(unavailable); },
+    async waitForRouter() {
+      if (!unavailable) return true;
+      const deadline = Date.now() + (policy.reconnectMs ?? 120_000);
+      while (Date.now() < deadline) {
+        signal.throwIfAborted();
+        try { await unavailable(); return true; }
+        catch { await delay(policy.recheckMs ?? 2500, undefined, { signal }); }
+      }
+      return false;
     },
     chunk(chunk) {
       const text = chunk.type === 'tool-call-delta' ? chunk.argumentsDelta
         : ['text-delta', 'reasoning-delta'].includes(chunk.type) ? chunk.text : undefined;
       if (typeof text === 'string' && text.length > 0) {
+        progress++;
         decoding = true;
         reset();
       }
     },
     count(stage, value) {
       if (!Number.isSafeInteger(value) || value <= (counts.get(stage) ?? 0)) return;
+      progress++;
       counts.set(stage, value);
       if (stage === 'generated') decoding = true;
       reset();
@@ -138,9 +167,15 @@ export async function* monitoredStream(next, signal, policy, retry) {
     await iterator?.return?.();
   }
   signal.throwIfAborted();
-  const again = retry();
+  // Release the dead HTTP connection before waiting. The independent
+  // supervisor never replaces a router with live client connections.
+  const ready = await monitor.waitForRouter();
+  signal.throwIfAborted();
+  const again = ready && retry();
   yield { type: 'finish', reason: { kind: 'error', failure: {
-    code: again ? STALL_CODE : 'OLLAMAFORGE_STALL_STOPPED',
-    message: again ? '本地模型长时间没有进展，将重试当前推理步骤。' : '本地模型长时间没有进展，已停止自动重试，保留当前会话。',
+    code: again ? (monitor.routerLost ? ROUTER_CODE : STALL_CODE) : 'OLLAMAFORGE_STALL_STOPPED',
+    message: !ready ? '本地路由未恢复，已保留会话，未继续提交请求。'
+      : again && monitor.routerLost ? '本地路由已恢复，将重试当前推理步骤。'
+      : again ? '本地模型长时间没有进展，将重试当前推理步骤。' : '本地模型长时间没有进展，已停止自动重试，保留当前会话。',
   } } };
 }

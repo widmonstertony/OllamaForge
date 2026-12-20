@@ -227,7 +227,7 @@ def install():
     subprocess.run(['/usr/bin/tar', '-xzf', archive, '-C', router], check=True)
     subprocess.run([router / 'sushi-macos-arm64/sushi', '--version'], check=True)
     for folder in [directory, router]:
-        for name in ['flash-next.mjs', 'flash-next.json', 'harness-worker.mjs']:
+        for name in ['flash-next.mjs', 'flash-next.json', 'harness-worker.mjs', 'router-watchdog.mjs']:
             atomic(folder / name, (HERE / name).read_bytes())
     models = catalog(installed)
     previous = directory / 'models.json'

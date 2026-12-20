@@ -444,6 +444,21 @@ request-only recovery. Other resident models and uncertain service state block
 private loading to protect existing jobs. Older routers and direct endpoints
 retain request-only recovery.
 
+The macOS supervisor checks the HTTP child's identity and health independently
+of generation. Three consecutive misses trigger an in-place wake. After a
+grace period, replacement requires continued failure, two checks showing the
+owned listener with no live clients, and no model lifecycle operation in
+flight. An open Codex connection or an inconclusive socket check defers
+replacement. Inspect `router.pid` and `router.generation` at
+`http://127.0.0.1:11441/health`. Deploy the router and `router-watchdog.mjs`
+together.
+
+Harness Web probes every 15 seconds during local inference. Three failed
+probes without inference progress release its connection. It waits up to
+about two minutes for recovery before allowing a single guarded step retry.
+Manual cancellation, uncertain tool effects and failure to reconnect prevent
+resubmission. The supervisor itself never replays requests or tools.
+
 On macOS a login agent can periodically run `node deepseek-harness.mjs recover`.
 If the Web process exited and its port is free, the saved runtime reopens.
 A local Web task interrupted during model generation can continue once in the

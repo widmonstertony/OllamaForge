@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { BACKSTOP_MS, createMonitor, monitoredStream, stallPolicy, STALL_CODE, webTimeoutPatch } from './deepseek-stall.mjs';
+import { BACKSTOP_MS, createMonitor, monitoredStream, stallPolicy, STALL_CODE, ROUTER_CODE, webTimeoutPatch } from './deepseek-stall.mjs';
 import { localInferenceFetch } from './deepseek-inference-fetch.mjs';
 
 const policy = stallPolicy(32_767, false);
@@ -14,7 +14,7 @@ const patch = webTimeoutPatch(providers).config.providers;
 assert.equal(patch.local.streamIdleTimeoutMs, BACKSTOP_MS);
 assert.equal(patch.local.retryPolicy.maxRetries, 1);
 assert.ok(patch.local.retryPolicy.retryableCodes.includes(STALL_CODE));
-assert.deepEqual(patch.slow.retryPolicy.retryableCodes, ['RATE_LIMIT', STALL_CODE]);
+assert.deepEqual(patch.slow.retryPolicy.retryableCodes, ['RATE_LIMIT', STALL_CODE, ROUTER_CODE]);
 assert.equal(providers.local.retryPolicy.retryableCodes, undefined);
 
 mock.timers.enable({ apis: ['setTimeout'] });
@@ -36,6 +36,24 @@ try {
   tick(30_000);
   assert(queued.signal.aborted, 'After admission, normal deadlines apply.');
   queued.stop();
+  const manual = new AbortController();
+  const offline = createMonitor(policy, manual.signal);
+  offline.start(async () => { throw Error('no response'); });
+  const checkProbe = async () => { tick(15_000); await new Promise(resolve => setImmediate(resolve)); };
+  for (let n = 0; n < 5; n++) {
+    offline.chunk({ type: 'reasoning-delta', text: 'thinking' });
+    await checkProbe();
+    assert(!offline.signal.aborted, 'Active inference overrides failed health checks.');
+  }
+  await checkProbe();
+  await checkProbe();
+  assert(!offline.signal.aborted);
+  await checkProbe();
+  assert(offline.routerLost && offline.signal.aborted);
+  offline.stop();
+  const reconnect = offline.waitForRouter();
+  manual.abort();
+  await assert.rejects(reconnect, { name: 'AbortError' });
   const monitor = createMonitor(policy, parent.signal);
   monitor.start();
   tick(600_000);

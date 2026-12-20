@@ -34,6 +34,7 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
     && Number.isInteger(connection.contextWindow) && connection.contextWindow > 0;
   // The SDK owns cancellation and retries. The HTTP parser must not cut off
   // cold starts or long prefills before those configured deadlines.
+  const probes = new Agent({ pipelining: 0 });
   const monitoredDispatcher = new Agent({ headersTimeout: BACKSTOP_MS + 5000, bodyTimeout: BACKSTOP_MS + 5000 });
   const dispatcher = new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: INFERENCE_TIMEOUT_MS + 5_000 });
   // The KV4 worker sends SSE comments during prefill. They count as wire
@@ -63,10 +64,11 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
       options.headers = headers;
       queued = async () => {
         const response = await fetch('http://127.0.0.1:11441/health', {
-          headers: { 'x-ollamaforge-harness': requestId }, signal: AbortSignal.timeout(2000), redirect: 'error',
+          headers: { 'x-ollamaforge-harness': requestId }, dispatcher: probes, signal: AbortSignal.timeout(2000), redirect: 'error',
         });
         const status = await response.json();
-        return status?.service === 'ollamaforge-local' && status.queued === true;
+        if (!response.ok || status?.service !== 'ollamaforge-local') throw Error('Invalid router health response');
+        return status.queued === true;
       };
     }
     return monitoredFetch(fetch, input, options, monitoredDispatcher, queued);

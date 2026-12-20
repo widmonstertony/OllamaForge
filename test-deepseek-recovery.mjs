@@ -61,7 +61,8 @@ assert.match(progressView([...events, makeEntry('user/message', {source:{kind:'o
 assert.doesNotMatch(staleView, /自动续跑|推理停滞/);
 const retryEvent = code => makeEntry('llm/retry', {turn, failure: {code}}, at + 109_000);
 assert.match(progressView([...events, retryEvent('OLLAMAFORGE_STALL')]), /推理停滞.*原步骤/);
-assert.doesNotMatch(progressView([...events, retryEvent('TIMEOUT')]), /推理停滞/);
+assert.match(progressView([...events, retryEvent('OLLAMAFORGE_ROUTER_RECOVERED')]), /本地路由已恢复.*原步骤/);
+assert.doesNotMatch(progressView([...events, retryEvent('TIMEOUT')]), /推理停滞|路由已恢复/);
 assert.match(staleView, /等待模型输出.*第 245 步/);
 assert.match(staleView, /没收到新的进度/);
 assert.match(staleView, /编辑文件 · BadNewsView\.swift/);

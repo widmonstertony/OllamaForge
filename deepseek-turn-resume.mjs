@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicWrite } from './ollama-chatgpt-hybrid.mjs';
-import { monitoredStream, stallPolicy, STALL_CODE } from './deepseek-stall.mjs';
+import { monitoredStream, stallPolicy, STALL_CODE, ROUTER_CODE } from './deepseek-stall.mjs';
 import { localProvider, MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-turn-resume';
@@ -63,7 +63,7 @@ export function recoveryPlan(events, receipt) {
   const pending = new Map(), completed = [], jobs = new Set(), approvals = new Set();
   const requested = new Set();
   for (const { type, data } of turn) {
-    if (type === 'llm/retry' && data.failure?.code === STALL_CODE) return;
+    if (type === 'llm/retry' && [STALL_CODE, ROUTER_CODE].includes(data.failure?.code)) return;
     if (type === 'turn/end' || type === 'model/selection' || type === 'agent-preset/selected') return;
     if (type === 'agent/inbox/spliced' && data.inserted?.some(m => m.source?.kind === 'user')) return;
     if (type === 'tool/call') {

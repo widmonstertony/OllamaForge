@@ -33,6 +33,7 @@ for (const patch of [{ provider: 'cloud' }, { model: 'other' }, { requestId: 'ol
 }
 for (const [type, data] of [
   ['llm/retry', { failure: { code: 'OLLAMAFORGE_STALL' } }],
+  ['llm/retry', { failure: { code: 'OLLAMAFORGE_ROUTER_RECOVERED' } }],
   ['approval/asked', { id: 'waiting' }], ['job/registered', { jobId: 'active' }],
   ['agent/inbox/spliced', { inserted: [{ source: { kind: 'user' } }] }],
   ['tool/call', { callId: 'other', name: 'write', step: 1 }],
