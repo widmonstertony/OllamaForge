@@ -394,6 +394,7 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-turn-resume.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'package.json')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'index.mjs')))
@@ -447,6 +448,10 @@ export async function connectHarness(options) {
       guards.push({ id: original.id, disabled: true }, { insert: [{ ...local, id: 'ollamaforge-headless-compaction' }] });
     }
     if (profile === 'web') {
+      if (process.platform === 'darwin') {
+        guards[0].inject.push('ollamaforgeTurnResumeReady');
+        guards.push({ insert: [{ id: 'ollamaforge-turn-resume', name: pathToFileURL(path.join(ROOT, 'deepseek-turn-resume.mjs')).href }] });
+      }
       guards[0].inject.push('ollamaforgeRestartGuardReady');
       guards.push({ insert: [{ id: 'ollamaforge-restart-guard', name: pathToFileURL(path.join(ROOT, 'deepseek-restart-guard.mjs')).href }] });
       guards.push({ insert: [{ id: 'ollamaforge-progress', name: pathToFileURL(path.join(ROOT, 'deepseek-progress', 'index.mjs')).href }] });
@@ -495,7 +500,7 @@ export async function launchHarness(options, { recovering = false } = {}) {
     const stdout = fs.openSync(WEB_LOG, 'a');
     const stderr = fs.openSync(path.join(RUNTIME, 'web.stderr.log'), 'a');
     try {
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], { cwd: ROOT, env: environment(), detached: true, stdio: ['ignore', stdout, stderr] });
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], { cwd: ROOT, env: { ...environment(), OLLAMAFORGE_WEB_RECOVER: recovering ? '1' : '0' }, detached: true, stdio: ['ignore', stdout, stderr] });
       child.unref();
       fs.writeFileSync(path.join(RUNTIME, 'web.pid'), String(child.pid));
     } finally { fs.closeSync(stdout); fs.closeSync(stderr); }

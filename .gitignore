@@ -47,6 +47,8 @@
 !deepseek-strata-tools.mjs
 !test-deepseek-latency.mjs
 !deepseek-restart-guard.mjs
+!deepseek-turn-resume.mjs
+!test-deepseek-turn-resume.mjs
 !deepseek-shell-loop-guard.mjs
 !strata-assistants.mjs
 !codex-app-server.mjs

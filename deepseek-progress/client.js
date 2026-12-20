@@ -55,6 +55,9 @@ window.__ModuleLoader__.load({
         if (d.turn != null && d.turn !== opening.data.turn) continue;
         if (state.end) break;
         switch (event.type) {
+          case 'user/message':
+            if (d.source?.kind === 'ollamaforge-resume') state.resumed = true;
+            break;
           case 'step/start':
             state.step = d.step;
             phase('waiting', event);
@@ -136,7 +139,7 @@ window.__ModuleLoader__.load({
         if (tool && ['tools', 'question', 'approval'].includes(state.phase)) primary += ` · ${tool.label}`;
         primary += ` · 当前阶段 ${duration(now - (state.phaseSince ?? state.started))}`;
       }
-      const lines = [primary];
+      const lines = [state.resumed ? '异常恢复后自动续跑 · ' + primary : primary];
       if (active && now - state.activityAt >= STALE_MS) {
         lines.push(`已 ${duration(now - state.activityAt)} 没收到新的进度，当前无法确认模型或工具是否仍在推进。`);
       }

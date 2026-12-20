@@ -57,6 +57,8 @@ const events = [
 ];
 const progressView = (items, running = true, now = at + 110_000) => progress.progressLines(progress.summarizeProgress(items), running, now).join('\n');
 const staleView = progressView(events);
+assert.match(progressView([...events, makeEntry('user/message', {source:{kind:'ollamaforge-resume'}}, at + 9000)]), /异常恢复后自动续跑/);
+assert.doesNotMatch(staleView, /自动续跑/);
 assert.match(staleView, /等待模型输出.*第 245 步/);
 assert.match(staleView, /没收到新的进度/);
 assert.match(staleView, /编辑文件 · BadNewsView\.swift/);
