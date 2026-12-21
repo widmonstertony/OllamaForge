@@ -481,6 +481,16 @@ about two minutes for recovery before allowing a single guarded step retry.
 Manual cancellation, uncertain tool effects and failure to reconnect prevent
 resubmission. The supervisor itself never replays requests or tools.
 
+On macOS, Harness Web checks an explicit local model `stop` at the turn
+boundary. After a successful tool step, a short reply ending with a concrete
+promise like “Let me read the output file” can trigger one in-turn continuation.
+The progress panel marks it. Conservative English and Chinese patterns skip
+completion summaries, questions, conditional offers and ambiguous phrases.
+Cancellation, queued input and uncertain tool results also suppress it.
+At most one new native file inspection or explicitly requested change to a
+different workspace file is allowed before a text-only wrap-up. Shell commands,
+external actions and overwrites are blocked. Closed turns stay closed.
+
 On macOS a login agent can periodically run `node deepseek-harness.mjs recover`.
 If the Web process exited and its port is free, the saved runtime reopens.
 A local Web task interrupted during model generation can continue once in the

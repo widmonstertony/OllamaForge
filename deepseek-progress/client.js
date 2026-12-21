@@ -56,6 +56,7 @@ window.__ModuleLoader__.load({
         if (state.end) break;
         switch (event.type) {
           case 'user/message':
+            if (d.source?.kind === 'ollamaforge-stop-continuation') state.earlyStop = true;
             if (d.source?.kind === 'ollamaforge-resume') state.resumed = true;
             break;
           case 'step/start':
@@ -142,6 +143,7 @@ window.__ModuleLoader__.load({
         primary += ` · 当前阶段 ${duration(now - (state.phaseSince ?? state.started))}`;
       }
       const lines = [state.resumed ? '异常恢复后自动续跑 · ' + primary : primary];
+      if (state.earlyStop) lines.push('模型提前结束，已在原任务中自动续跑一次。');
       if (state.routerRecovered) lines.push('本地路由已恢复，已在原步骤自动重试一次。');
       else if (state.stallRetry) lines.push('检测到推理停滞，已在原步骤自动重试一次。');
       if (active && now - state.activityAt >= STALE_MS) {

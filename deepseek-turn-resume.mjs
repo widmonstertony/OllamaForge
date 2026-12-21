@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { isShellLoopWrapUp, requestShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
 import { atomicWrite } from './ollama-chatgpt-hybrid.mjs';
 import { monitoredStream, stallPolicy, STALL_CODE, ROUTER_CODE } from './deepseek-stall.mjs';
 import { localProvider, MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
@@ -10,6 +11,7 @@ export const name = 'ollamaforge-turn-resume';
 export const inject = ['sessionController', 'sessions', 'tools', 'llm', 'agents'];
 const validId = /^session-[a-f0-9-]+$/;
 const resumeKind = 'ollamaforge-resume';
+const stopKind = 'ollamaforge-stop-continuation';
 const harmless = new Set(['session/title', 'session/title-llm-request']);
 const readOnly = new Set(['read', 'glob', 'grep']);
 const fileChanges = new Set(['write', 'edit']);
@@ -84,7 +86,7 @@ export function recoveryPlan(events, receipt) {
       if (data.outcome !== 'allowed-once' || !approvals.has(data.id)) return;
       approvals.delete(data.id);
     }
-    if (type === 'user/message' && data.source?.kind === resumeKind) return;
+    if (type === 'user/message' && [resumeKind, stopKind].includes(data.source?.kind)) return;
     if (data.step === latest.data.step && ['assistant/message', 'tool/call', 'step/end'].includes(type)) return;
     if (type === 'assistant/message') {
       for (const block of data.message.content) if (block.type === 'tool-call') requested.add(block.id);
@@ -118,6 +120,86 @@ export function replayGuard(completed, cwd) {
   };
 }
 
+// A normal stop is usually the right outcome. Require a short, affirmative
+// last sentence naming an immediate action, not just a future tense verb.
+export function promisesAction(text) {
+  const reply = typeof text === 'string' && text.trim();
+  if (!reply || reply.length > 420 || /[?？`“”"「」『』]|(?:^|\n)\s*(?:>|[-*#]|\d+[.)])/.test(reply)) return false;
+  if (/如果|如需|若|可以|建议|是否|确认后|等你|需要你|请你|授权|批准|稍后|下次|以后|完成|结束|无需|不用|不再|已解决|已修复|已通过|阻塞|无法|示例|例如|总结|全部通过|搞定|已验证|之后再|所有测试通过|明天|将来|另行|可选/.test(reply)) return false;
+  if (/\b(?:if|unless|once|after you|when|could|should|would|can|may|might|later|tomorrow|optional|recommend|suggest|example|summary|done|completed?|finished|fixed|passed|resolved|blocked|unable|need your|permission|approval|confirm|waiting|please|all set|successfully|as needed|in the future)\b/i.test(reply)) return false;
+  const last = reply.replace(/[.!。！]+$/, '').split(/(?:[。！\n]|[.!]\s+)/).at(-1).trim();
+  const zh = /^(?:(?:接下来|下一步|现在|然后|下面)[，, ]*)?(?:让我|我(?:会|将|要|来|接下来|现在|马上|先|再|继续|还要))(?:接下来|现在|马上|先|再|继续|来|进一步|将继续){0,2}/;
+  const en = /^(?:(?:next|now|then)[, ]+)?(?:let me|i['’]ll|i will|i am going to|i['’]m going to) (?:(?:now|first|also|then|continue to|go ahead and) )?/i;
+  if (zh.test(last)) {
+    const action = last.replace(zh, '');
+    return /^(?:检查|查看|读取|查找|搜索|核对|验证|测试|运行|执行|对比|比较|分析|排查|修复|修改|更新|编辑|写入|创建|补充|整理|确认)(?!了|过|完|好|的).{1,160}$/u.test(action)
+      && !/(?:了|过|完毕)$/.test(action);
+  }
+  return en.test(last) && /^(?:check|inspect|read|look at|search|find|verify|test|run|compare|review|capture|analyze|trace|fix|edit|update|write|create|add|open|examine) .{1,180}$/i.test(last.replace(en, ''));
+}
+
+// Keep a model's promise from expanding the scope of the original task.
+function requestedFile(exec, cwd, prompt) {
+  if (!fileChanges.has(exec.name)) return false;
+  const target = path.resolve(cwd, argsOf(exec.arguments).file_path);
+  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (existing && (!existing.isFile() || existing.nlink !== 1)) return false;
+  if (exec.name === 'write' && existing) return false;
+  const resolved = path.join(fs.realpathSync(path.dirname(target)), path.basename(target));
+  const relative = path.relative(fs.realpathSync(cwd), resolved);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false;
+  const filename = relative.replaceAll(path.sep, '/');
+  return prompt.split(/[。！？\n,，;；]/).some(part => {
+    const action = part.match(/写入|创建|修改|编辑|更新|\b(?:write|create|edit|update)\b/i);
+    if (!action || /不|别|禁止|\b(?:not|never|avoid|without)\b/i.test(part)) return false;
+    const tokens = part.slice(action.index + action[0].length).trim().replace(/\.$/, '').split(/[\s"'“”「」]+/);
+    const first = tokens.find(Boolean);
+    return first === filename || first === './' + filename;
+  });
+}
+
+function prematureStop(events, turn, cwd) {
+  const end = events.at(-1);
+  if (end?.type !== 'step/end' || end.data.turn !== turn) return;
+  const step = end.data.step;
+  const index = events.length - 2;
+  const event = events[index];
+  if (event?.type !== 'assistant/message' || event.data.turn !== turn || event.data.step !== step) return;
+  const { message, stream } = event.data;
+  const finish = stream?.at(-1)?.chunk;
+  if (finish?.type !== 'finish' || finish.reason?.kind !== 'stop' ||
+      message.source?.kind !== 'model' || message.source.replayState?.response?.stopReason !== 'stop' ||
+      message.content.some(b => !['text', 'reasoning', 'thinking'].includes(b.type))) return;
+  const text = message.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+  if (!promisesAction(text)) return;
+  const { provider, model } = message.source;
+  const history = events.slice(events.findLastIndex(e => e.type === 'turn/start'), index);
+  const input = history.findLast(e => e.type === 'user/message' && e.data.source?.kind === 'user')?.data;
+  if (history.some(e => e.type === 'job/settled' && e.data.status !== 'completed')) return;
+  if (!input?.source.rpcId || history.some(e => e.type === 'user/message' &&
+      [stopKind, 'ollamaforge-shell-loop', 'ollamaforge-repeat-guard'].includes(e.data.source?.kind))) return;
+  const prompt = input.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
+  if (!prompt || /仅回答|只回答|先别|别执行|不要执行|不要继续|只给|暂停|等我确认|停止执行|不要操作|只解释|不要动|只读模式|不要修改|\b(?:stop here|do not execute|only explain|wait for me|do not continue|do not modify)\b/i.test(prompt)) return;
+  const receipt = { turn, step, count: index, provider, model, requestId: input.source.rpcId };
+  const completed = recoveryPlan(events.slice(0, index), receipt);
+  if (!completed?.length || completed.at(-1).step !== step - 1) return;
+  const guard = replayGuard(completed, cwd);
+  const reads = new Set(completed.filter(call => call.name === 'read').map(call => fileTarget(call.arguments, cwd)));
+  let used = false;
+  return { ...receipt, premature: true, guard(exec) {
+    if (used) return '本轮提前结束后只允许补做一项操作，请汇报当前结果。';
+    used = true;
+    const denial = guard(exec);
+    if (denial) return denial;
+    if (exec.name === 'read' && reads.has(fileTarget(exec.arguments, cwd))) return '此文件已经读取，请复用已有结果。';
+    if (readOnly.has(exec.name)) return;
+    // A promise in model output never authorizes shell commands, remote
+    // operations or changes to files the user did not explicitly request.
+    if (requestedFile(exec, cwd, prompt)) return;
+    return '自动续跑不能执行未确认的操作，请说明还需用户确认什么。';
+  } };
+}
+
 export function apply(ctx) {
   const runtime = fileURLToPath(new URL('./.runtime/deepseek-harness/', import.meta.url));
   installResume(ctx, runtime, process.env.OLLAMAFORGE_WEB_RECOVER === '1');
@@ -134,6 +216,36 @@ export function installResume(ctx, runtime, fromRecovery, policyFor = stallPolic
   ctx.on('session/event', (session, event) => {
     if (active.has(session.id) && !harmless.has(event.type)) clear(session.id);
     if (event.type === 'turn/end') recovering.delete(session);
+    const state = recovering.get(session);
+    if (state?.premature && event.type === 'step/end' && event.data.turn === state.turn && event.data.step === state.step + 1) {
+      requestShellLoopWrapUp(ctx.agents.get(session.id));
+    }
+  });
+
+  // Native stop boundary, still inside the original turn. No timer,
+  // background follow-up, or reopening of previously completed sessions.
+  ctx.on('agent/turn-stopping', ({ agent, turn, signal }) => {
+    const { session } = agent;
+    if (!validId.test(session.id) || !localProvider(agent.options?.provider) || !session.header.cwd ||
+        session.header.delegationDepth || session.header.isSeeded || recovering.has(session) ||
+        agent.status !== 'running' || signal.aborted || isShellLoopWrapUp(signal) ||
+        agent.inbox.hasPending || paused()) return;
+    try {
+      const state = prematureStop(session.snapshotEvents(), turn, session.header.cwd);
+      if (!state || state.model !== agent.options.model || state.provider !== agent.options.provider) return;
+      recovering.set(session, state);
+      agent.inject({ id: randomUUID(), role: 'user', source: { kind: stopKind, form: 'notice', summary: '检测到模型提前结束，接续一步' },
+        content: [{ type: 'text', text: '上条回复提到了下一步却没有执行。如原请求确实未完成，只补做一项已获授权且未做过的文件操作或检查。复用先前的结果，不重复操作。若已完成、需要确认或无法安全继续，请直接说明当前结果。' }] });
+    } catch {
+      recovering.delete(session);
+      ctx.logger?.warn?.('Could not verify early stop. Leaving the turn closed.');
+    }
+  });
+
+  ctx.on('agent/pre-step', ({ agent, step, turn }, next) => {
+    const state = recovering.get(agent.session);
+    if (state?.premature && state.turn === turn && step > state.step + 2) return { kind: 'reject' };
+    return next();
   });
 
   ctx.on('llm/stream', (options, next) => {
