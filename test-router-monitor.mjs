@@ -5,8 +5,8 @@ import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { createRouter } from './macos/flash-next.mjs';
-import { remoteModels, supervise, watchController } from './macos/router-watchdog.mjs';
+import { createRouter, prepareRequest } from './macos/flash-next.mjs';
+import { runRouter, supervise } from './macos/router-watchdog.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const host = '127.0.0.1';
@@ -22,26 +22,28 @@ const worker = {
   stop() { if (starts > retired) retired++; },
 };
 
-if (role === 'router-child') {
-  const models = remoteModels();
-  let release;
-  process.on('message', msg => { if (msg.release) release?.(); });
+let release, writeProgress;
+function createServer(routing) {
   const send = async (url, body, res) => {
     const { hold } = JSON.parse(body);
     await new Promise(resolve => res.write('first-', resolve));
-    if (hold) await new Promise(resolve => { release = resolve; res.once('close', resolve); });
+    if (hold) await new Promise(resolve => {
+      release = resolve;
+      writeProgress = () => res.write('during-');
+      res.once('close', resolve);
+    });
     res.end('last');
   };
-  const server = createRouter(managed, models.runner, send, 30_000, models.worker, async () => [], Number(process.argv[4]));
-  server.listen(port, host);
-  const unwatch = process.argv[5] === 'launchd' && watchController({ port, models, idle: server.idle, interval: 150 });
-  process.once('SIGTERM', async () => {
-    if (unwatch) unwatch();
-    await server.shutdown();
-    process.exit();
+  return createRouter(managed, runner, send, 30_000, worker, async () => [], routing);
+}
+
+if (role === 'router-child') {
+  runRouter(request => prepareRequest(managed, request), { interval: 150 });
+  process.on('message', msg => {
+    if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
   });
 } else if (role === 'test-controller') {
-  const service = supervise({ script, port, managed, runner, worker, launchd: true, heartbeatMs: 100, interval: 150 });
+  const service = supervise({ script, port, createServer, launchd: true, heartbeatMs: 100, interval: 150 });
   process.on('message', msg => {
     if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
     if (msg.ping) process.send('pong');
@@ -56,6 +58,7 @@ if (role === 'router-child') {
   });
 } else if (process.platform === 'darwin') {
   await monitorRecovery();
+  await codexStreamRecovery();
   await controllerRecovery();
 }
 
@@ -74,12 +77,14 @@ async function fixture() {
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   const url = 'http://' + host + ':' + port;
-  const health = async () => (await fetch(url + '/health', {
-    headers: { connection: 'close' }, signal: AbortSignal.timeout(800),
+  const id = randomUUID();
+  const headers = harness => ({ connection: 'close', ...(harness ? { 'x-ollamaforge-harness': id } : {}) });
+  const health = async (harness = false) => (await fetch(url + '/health', {
+    headers: headers(harness), signal: AbortSignal.timeout(800),
   })).json();
   const post = (hold, harness, signal) => fetch(url + '/v1/responses', {
     method: 'POST', signal, body: JSON.stringify({ model, hold }),
-    headers: { connection: 'close', ...(harness ? { 'x-ollamaforge-harness': randomUUID() } : {}) },
+    headers: headers(harness),
   });
   const ready = () => waitFor(async () => (await health().catch(() => null))?.monitor?.state === 'ready');
   return { port, health, post, ready };
@@ -89,7 +94,7 @@ async function monitorRecovery() {
   const { port, health, post, ready } = await fixture();
   const monitors = [], routers = [];
   const service = supervise({
-    port, script, managed, runner, worker, interval: 120, timeout: 250,
+    port, script, createServer, interval: 120, timeout: 250, grace: 150,
     monitorOptions: { script, deadline: 500, wakeGrace: 400, onStart: child => monitors.push(child) },
     onStart: child => routers.push(child),
   });
@@ -117,20 +122,73 @@ async function monitorRecovery() {
     assert.equal(after.active, 2);
     assert.equal(starts, 1);
     assert.equal(retired, 0);
-    routers[0].send({ release: true });
+    // Both loops stop responding while a real stream and another client
+    // remain connected. No release or client-side reconnect is allowed.
+    monitors[1].send({ hang: true });
+    routers[0].send({ hang: true });
+    await delay(300);
+    writeProgress();
+    assert.equal(new TextDecoder().decode((await reader.read()).value), 'during-');
+    assert.equal((await health(true)).queued, false, 'The active stream can still report progress.');
+    await waitFor(() => routers.length === 2, 8500);
+    await ready();
+    const recovered = await health();
+    assert.equal(recovered.router.controllerPid, before.router.controllerPid);
+    assert.equal(recovered.router.generation, 2);
+    assert.equal(recovered.monitor.generation, 3);
+    assert.equal(recovered.active, 2);
+    assert.equal(starts, 1);
+    assert.equal(retired, 0);
+    assert.equal(routers[0].signalCode, 'SIGKILL');
+    assert.equal(monitors[1].signalCode, 'SIGKILL');
+    release();
     assert.equal(new TextDecoder().decode((await reader.read()).value), 'last');
     assert((await reader.read()).done);
     assert.equal(await (await queued).text(), 'first-last');
     // A crash is also isolated and does not restart the HTTP process.
-    monitors[1].kill('SIGKILL');
-    await waitFor(() => monitors.length === 3);
-    await ready();
-    assert.equal(routers.length, 1);
+    monitors[2].kill('SIGKILL');
+    await waitFor(async () => (await health()).monitor.state === 'backoff');
+    assert.equal(routers.length, 2);
     assert.equal(starts, 1);
-    console.log('PASS: Monitor wake, replacement and crash preserve the stream, model and queued Codex request.');
+    console.log('PASS: Dual hang, monitor wake and crash backoff preserve the stream, model and queued Codex request.');
   } finally {
     stop.abort();
-    routers[0]?.send({ release: true });
+    release?.();
+    await service.close();
+  }
+}
+
+async function codexStreamRecovery() {
+  const { port, health, post, ready } = await fixture();
+  const routers = [];
+  const service = supervise({
+    port, script, createServer, interval: 100, timeout: 150, grace: 100,
+    onStart: child => routers.push(child),
+  });
+  const stop = new AbortController();
+  try {
+    await ready();
+    const reader = (await post(true, false, stop.signal)).body.getReader();
+    const next = async () => new TextDecoder().decode((await reader.read()).value);
+    assert.equal(await next(), 'first-');
+    const queued = post(false, true, stop.signal);
+    await waitFor(async () => (await health(true)).queued);
+    routers[0].send({ hang: true });
+    await delay(300);
+    writeProgress();
+    assert.equal(await next(), 'during-');
+    assert.equal((await health(true)).queued, true);
+    await waitFor(() => routers.length === 2);
+    await ready();
+    assert.equal((await health()).active, 2);
+    release();
+    assert.equal(await next(), 'last');
+    assert((await reader.read()).done);
+    assert.equal(await (await queued).text(), 'first-last');
+    console.log('PASS: Active Codex stream and queued Harness request survive router replacement.');
+  } finally {
+    stop.abort();
+    release?.();
     await service.close();
   }
 }
@@ -149,12 +207,17 @@ async function controllerRecovery() {
     const reply = once(controller, 'message', { signal: AbortSignal.timeout(4000) });
     controller.send({ ping: true });
     assert.equal((await reply)[0], 'pong');
+    stop.abort();
+    await waitFor(async () => (await health()).active === 0);
+    await delay(400);
+    const held = net.connect(port, host);
+    await once(held, 'connect');
     const ended = once(controller, 'exit', { signal: AbortSignal.timeout(9500) });
     controller.send({ hang: true });
     await delay(2500);
     assert.equal(controller.signalCode, null);
-    assert.equal((await health()).active, 1);
-    stop.abort();
+    assert(!held.destroyed);
+    held.destroy();
     const [, signal] = await ended;
     assert.equal(signal, 'SIGKILL');
     await waitFor(async () => !await health().catch(() => null));

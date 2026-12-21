@@ -444,13 +444,19 @@ request-only recovery. Other resident models and uncertain service state block
 private loading to protect existing jobs. Older routers and direct endpoints
 retain request-only recovery.
 
-The macOS supervisor checks the HTTP child's identity and health independently
-of generation. Three consecutive misses trigger an in-place wake. After a
-grace period, replacement requires continued failure, two checks showing the
-owned listener with no live clients, and no model lifecycle operation in
-flight. An open Codex connection or an inconclusive socket check defers
-replacement. Inspect `router.pid` and `router.generation` at
-`http://127.0.0.1:11441/health`. The router and private workers
+On macOS the existing controller owns the `11441` listener, connections,
+queue, inference streams and model processes. The router child parses requests,
+checks model selection and adapts tool schemas. A standard `/health` probe
+includes a round trip to this child. Three misses trigger an in-place wake.
+If probes still fail after the grace period and two checks confirm controller
+ownership of the port, only the router child is replaced. Open clients,
+streams and queued work stay with the controller. It can repeat preparation
+once for unsent work, skips cancelled requests and never resends an inference.
+Harness probes for running and queued requests can still read their status
+during replacement, protecting long prefills.
+At `http://127.0.0.1:11441/health`, `router.controllerPid` identifies the
+listener and `router.pid` and `router.generation` identify the replaceable child.
+The router and private workers
 check the macOS TCP table with `netstat`. Each lookup has an independent
 two-second deadline. A timeout or incomplete result cannot authorize a
 restart. The supervisor continues polling and ignores late results.

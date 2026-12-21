@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 const host = '127.0.0.1';
 
 function probe(pid, port, timeout) {
-  // A one-shot socket prevents a failed probe from reconnecting in a pool
-  // and looking like a live client during the external connection check.
+  // Use a fresh connection to verify the listener and a round trip to the current router.
   return new Promise(resolve => {
     const request = http.get({ host, port, path: '/health', agent: false, signal: AbortSignal.timeout(timeout) }, response => {
       let data = '';

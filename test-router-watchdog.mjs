@@ -5,26 +5,22 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { checkListener, inspectListener, listenerInspector } from './macos/tcp-listener.mjs';
-import { remoteModels, supervise } from './macos/router-watchdog.mjs';
-import { createRouter } from './macos/flash-next.mjs';
+import { runRouter, supervise } from './macos/router-watchdog.mjs';
+import { createRouter, prepareRequest } from './macos/flash-next.mjs';
 import { monitoredFetch, monitoredStream, ROUTER_CODE } from './deepseek-stall.mjs';
 
 const model = 'local-test';
 const managed = new Set([model]);
 const host = '127.0.0.1';
 if (process.argv[2] === 'router-child') {
-  const { runner, worker } = remoteModels();
-  const send = async (url, bytes, res) => {
-    const { mode } = JSON.parse(bytes);
-    await new Promise(resolve => res.write('before ', resolve));
+  runRouter(request => {
+    const { mode } = JSON.parse(request.body);
     if (mode === 'soft') process.kill(process.pid, 'SIGSTOP');
-    if (mode === 'blocked') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000);
-    if (mode === 'codex') await delay(450);
-    res.end('after');
-  };
-  const server = createRouter(managed, runner, send, 10_000, worker, async () => [], Number(process.argv[4]));
-  server.listen(Number(process.argv[3]), host);
-  process.once('SIGTERM', async () => { await server.shutdown(); process.exit(); });
+    if ((mode === 'blocked' && process.argv[4] === '1') || (mode === 'stalled' && process.argv[4] === '2')) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000);
+    }
+    return prepareRequest(managed, request);
+  });
 } else {
   const header = 'Proto Recv-Q Send-Q  Local Address   Foreign Address   (state) rxbytes txbytes rhiwat shiwat process:pid state\n';
   const listen = 'tcp4 0 0 127.0.0.1.11771 *.* LISTEN 0 0 131072 131072 node:123 00100\n';
@@ -76,16 +72,29 @@ async function exerciseRouter() {
   let starts = 0;
   let timedOut = false;
   const hung = listenerInspector(() => ({ kill() { timedOut = true; }, unref() {} }), 100);
+  const calls = [];
+  const send = async (url, bytes, res) => {
+    const { mode } = JSON.parse(bytes);
+    calls.push(mode);
+    await new Promise(resolve => res.write('before ', resolve));
+    if (mode === 'codex') await delay(450);
+    res.end('after');
+  };
+  const worker = { status: () => ({ starts }), start: async () => { starts++; return 'local'; }, stop: async () => {} };
+  const runner = { stop: async () => {}, loaded: () => false };
   const service = supervise({
-    isQuiet: (pid, port) => timedOut ? inspectListener(pid, port) : hung(pid, port),
-    script: fileURLToPath(import.meta.url), port, managed, interval: 100, timeout: 110, grace: 120,
-    worker: { status: () => ({ starts }), start: async () => { starts++; return 'local'; }, stop: async () => {} },
-    runner: { stop: async () => {}, loaded: () => false },
+    ownsPort: (...args) => timedOut ? inspectListener(...args) : hung(...args),
+    script: fileURLToPath(import.meta.url), port, interval: 100, timeout: 110, grace: 120,
+    createServer: routing => createRouter(managed, runner, send, 10_000, worker, async () => [], routing),
     onStart: proc => children.push(proc),
   });
-  const health = async () => (await fetch(url + '/health', {
-    headers: { connection: 'close' }, signal: AbortSignal.timeout(120),
-  })).json();
+  const health = async () => {
+    const response = await fetch(url + '/health', {
+      headers: { connection: 'close' }, signal: AbortSignal.timeout(120),
+    });
+    if (!response.ok) throw Error('Router unavailable');
+    return response.json();
+  };
   const request = (mode, signal) => fetch(url + '/v1/responses', {
     method: 'POST', signal, body: JSON.stringify({ model, mode }), headers: { connection: 'close' },
   });
@@ -96,7 +105,7 @@ async function exerciseRouter() {
     }
     const initial = (await health()).router;
     assert.equal(initial.generation, 1);
-    assert(await inspectListener(initial.pid, port), 'The idle HTTP listener belongs to the router.');
+    assert(await inspectListener(initial.controllerPid, port), 'The listener belongs to the controller.');
     const codex = request('codex');
     await delay(80);
     const queued = request('soft');
@@ -104,22 +113,33 @@ async function exerciseRouter() {
     assert.equal(await (await queued).text(), 'before after');
     assert.deepEqual((await health()).router, initial);
     await delay(350);
-    const protect = new AbortController();
-    const held = await request('blocked', protect.signal);
-    const reader = held.body.getReader();
-    assert.equal(new TextDecoder().decode((await reader.read()).value), 'before ');
-    assert(!await inspectListener(initial.pid, port), 'Live TCP connections must veto replacement.');
-    await delay(2100);
-    assert(timedOut, 'The first connection check should have timed out.');
-    assert.equal(children.length, 1, 'an open Codex stream vetoes router replacement');
-    assert.equal(children[0].signalCode, null);
-    protect.abort();
-    for (let i = 0; i < 60 && children.length === 1; ++i) await delay(100);
-    assert.equal(children.length, 2);
-    assert.equal(children[0].signalCode, 'SIGKILL');
+    const held = net.connect(port, host);
+    await once(held, 'connect');
+    try {
+      held.write('GET /health HTTP/1.1\r\nHost: ' + host + ':' + port + '\r\n');
+      assert(!await inspectListener(initial.controllerPid, port), 'Client is connected.');
+      const requestInProgress = request('blocked', AbortSignal.timeout(8000));
+      await delay(350);
+      const cancel = new AbortController();
+      const stopped = request('cancelled', cancel.signal);
+      await delay(100);
+      cancel.abort();
+      await assert.rejects(stopped, { name: 'AbortError' });
+      assert.equal(await (await requestInProgress).text(), 'before after');
+      assert(timedOut, 'The first ownership check should have timed out.');
+      assert.equal(children.length, 2);
+      assert.equal(children[0].signalCode, 'SIGKILL');
+      assert.equal((await health()).router.controllerPid, initial.controllerPid);
+      assert.deepEqual(calls, ['codex', 'soft', 'blocked']);
+      held.write('Connection: close\r\n\r\n');
+      let reply = '';
+      for await (const chunk of held) reply += chunk;
+      assert.match(reply, /200 OK/);
+      assert.match(reply, /"generation":2/);
+    } finally { held.destroy(); }
     await delay(500);
     const parent = new AbortController();
-    const options = { firstMs: 30_000, idleMs: 30_000, graceMs: 500, probeMs: 300, recheckMs: 200, reconnectMs: 8500 };
+    const options = { firstMs: 30_000, idleMs: 30_000, graceMs: 500, probeMs: 100, recheckMs: 200, reconnectMs: 8500 };
     let retries = 0;
     const task = async function* (mode) {
       const res = await monitoredFetch(fetch, url + '/v1/responses', {
@@ -128,16 +148,17 @@ async function exerciseRouter() {
       }, undefined, async () => (await health()).queued);
       for await (const bytes of res.body) yield { type: 'text-delta', text: new TextDecoder().decode(bytes) };
     };
-    const result = await Array.fromAsync(monitoredStream(() => task('blocked'), parent.signal, options, () => ++retries === 1));
+    const result = await Array.fromAsync(monitoredStream(() => task('stalled'), parent.signal, options, () => ++retries === 1));
     assert.equal(result.at(-1).reason.failure.code, ROUTER_CODE);
     assert.match(result.at(-1).reason.failure.message, /路由已恢复/);
     assert.equal(children.length, 3);
     const ok = await Array.fromAsync(monitoredStream(() => task('ok'), parent.signal, options, () => false));
     assert.equal(ok.map(x => x.text).join(''), 'before after');
     assert.equal(retries, 1);
-    assert.equal(starts, 2);
+    assert.equal(starts, 1);
+    assert.deepEqual(calls, ['codex', 'soft', 'blocked', 'ok']);
     assert(!parent.signal.aborted);
-    console.log('PASS: In-place wake, live-client veto, isolated router replacement and guarded step continuation.');
+    console.log('PASS: In-place wake, open socket handoff, cancelled queue entry and guarded step continuation.');
   } finally {
     children.at(-1)?.kill('SIGCONT');
     await service.close();

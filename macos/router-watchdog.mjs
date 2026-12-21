@@ -1,11 +1,11 @@
-// The HTTP event loop can hang while launchd still sees a live process.
-// Keep the watchdog and the managed model handles outside that event loop.
+// The controller owns the listener, queue, streams and model handles.
+// Only side-effect-free request preparation may cross the router IPC boundary.
 import { fork } from 'node:child_process';
 import { inspectListener } from './tcp-listener.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // A missing monitor reply is inconclusive, never evidence against the router.
-// Only the fork handle can be signalled. The HTTP process and model handles
+// Only the fork handle can be signalled. The listener and model handles
 // stay in place across monitor generations.
 function monitorProcess({ port, timeout, notify, script = new URL('./router-monitor.mjs', import.meta.url),
   deadline = timeout + 2500, wakeGrace = 5000, onStart = () => {} }) {
@@ -73,64 +73,40 @@ function monitorProcess({ port, timeout, notify, script = new URL('./router-moni
   return { check, close, launch };
 }
 
-// The router can request only these lifecycle operations. The supervisor
-// retains the actual ChildProcess objects, never a PID from a file or HTTP.
-export function remoteModels() {
-  let monitor, beat = 0;
-  let sequence = 0, loaded = false, status = { loaded: false, starts: 0, retirements: 0 };
-  const pending = new Map();
-  process.on('message', message => {
-    if (message.monitor) { monitor = message.monitor; return; }
-    if (message.pulse) {
+// This child never owns a socket, runs inference or changes model state.
+export function runRouter(prepare, { interval } = {}) {
+  const port = Number(process.argv[3]);
+  let beat = 0, idle = false;
+  process.once('disconnect', () => process.exit(1));
+  process.on('message', ({ id, request, pulse }) => {
+    if (pulse) {
       beat++;
-      loaded = message.loaded;
-      status = message.status;
+      idle = pulse.idle;
       return;
     }
-    const request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    status = message.status;
-    loaded = message.loaded;
-    if (message.error) request.reject(Error(message.error));
-    else request.resolve(message.result);
-  });
-  process.once('disconnect', () => process.exit(1));
-  async function invoke(action, value, signal) {
-    signal?.throwIfAborted();
-    const id = ++sequence;
-    const cancel = () => process.send({ id, action: 'abort' });
-    signal?.addEventListener('abort', cancel, { once: true });
+    if (!Number.isSafeInteger(id)) return;
+    if (request) idle = false;
     try {
-      return await new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        process.send({ id, action, value });
-      });
-    } finally {
-      signal?.removeEventListener('abort', cancel);
-      pending.delete(id);
+      const result = request ? prepare(request) : process.pid;
+      if (process.connected) process.send({ id, result });
+    } catch (error) {
+      if (process.connected) process.send({ id, error: error.message });
     }
-  }
-  return {
-    beat: () => beat,
-    idle: () => !pending.size && !loaded && !status.loaded,
-    runner: { loaded: () => loaded, start: () => invoke('sushi'), stop: () => invoke('release') },
-    worker: { status: () => status, monitor: () => monitor, start: (model, signal) => invoke('private', model, signal),
-      stop: failed => invoke('retire', failed) },
-  };
+  });
+  if (process.argv[5] === 'launchd') watchController({ port, beat: () => beat, idle: () => idle, interval });
 }
 
 // The launchd controller itself owns the model handles. Only its original
 // router child can wake it. A full relaunch requires confirmed inactivity.
-export function watchController({ port, models, idle, interval = 5000 }) {
+function watchController({ port, beat, idle, interval = 5000 }) {
   const owner = process.ppid;
-  let last = 0, missed = 0, checking = false, stopped = false;
-  const linked = () => !stopped && owner > 1 && process.ppid === owner && process.connected;
-  const eligible = () => linked() && last === models.beat() && idle() && models.idle();
+  let last = 0, missed = 0, checking = false;
+  const linked = () => owner > 1 && process.ppid === owner && process.connected;
+  const eligible = () => linked() && last === beat() && idle();
   const timer = setInterval(async () => {
-    if (!linked() || checking || !models.beat()) return;
-    if (last !== models.beat()) {
-      last = models.beat();
+    if (!linked() || checking || !beat()) return;
+    if (last !== beat()) {
+      last = beat();
       missed = 0;
       return;
     }
@@ -140,116 +116,144 @@ export function watchController({ port, models, idle, interval = 5000 }) {
     if (missed < 6 || !eligible()) return;
     checking = true;
     try {
-      if (!await inspectListener(process.pid, port)) return;
+      if (!await inspectListener(owner, port)) return;
       await delay(1000);
-      if (!eligible() || !await inspectListener(process.pid, port) || !eligible()) return;
+      if (!eligible() || !await inspectListener(owner, port) || !eligible()) return;
       console.warn('Idle launchd controller missed heartbeats. Requesting a clean relaunch.');
       process.kill(owner, 'SIGKILL');
     } catch { /* No verified takeover. Recheck on the next tick. */ }
     finally { checking = false; }
   }, interval);
   timer.unref();
-  return () => { stopped = true; clearInterval(timer); };
 }
 
-export function supervise({ script, port, managed, flash, runner, worker, launchd = false, heartbeatMs = 5000,
-  monitorOptions = {}, interval = 5000, timeout = 2500, grace = 10_000, isQuiet = inspectListener, onStart = () => {} }) {
-  let child, ended, closing = false, generation = 0, replacements = [];
-  let monitorStatus;
-  function notify(monitor) {
-    monitorStatus = monitor;
-    if (child?.connected && !closing) child.send({ monitor });
-  }
-  const monitor = monitorProcess({ ...monitorOptions, port, timeout, notify });
+// A retry here can only re-parse one unsent request. Once its plan is
+// returned, the controller alone executes it and keeps the live response.
+export function supervise({ script, port, createServer, launchd = false, heartbeatMs = 5000,
+  monitorOptions = {}, interval = 5000, timeout = 2500, grace = 10_000, ownsPort = inspectListener,
+  onStart = () => {} }) {
+  let child, generation = 0, sequence = 0, monitorStatus, replacements = [];
+  const pending = new Map();
   const lifetime = new AbortController();
+  const monitor = monitorProcess({ ...monitorOptions, port, timeout, notify: status => { monitorStatus = status; } });
+  const snapshot = () => ({
+    router: { pid: child?.pid, generation, controllerPid: process.pid }, monitor: monitorStatus,
+  });
+
+  function dispatch(entry) {
+    const proc = child;
+    if (!proc?.connected) return;
+    if (entry.attempts++ >= 2) {
+      entry.finish(Error('Request preparation failed twice'));
+      return;
+    }
+    entry.proc = proc;
+    proc.send({ id: entry.id, request: entry.request }, error => {
+      if (error && entry.proc === proc && pending.has(entry.id)) entry.finish(error);
+    });
+  }
+
+  function invoke(request, signal) {
+    signal.throwIfAborted();
+    lifetime.signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const cancel = () => finish(signal.reason);
+      function finish(error, result) {
+        if (!pending.delete(id)) return;
+        signal.removeEventListener('abort', cancel);
+        if (error) reject(error);
+        else resolve(result);
+      }
+      const entry = { id, request, finish, attempts: 0 };
+      pending.set(id, entry);
+      signal.addEventListener('abort', cancel, { once: true });
+      dispatch(entry);
+    });
+  }
+
+  const server = createServer({
+    snapshot, prepare: invoke,
+    async health(signal) {
+      const pid = await invoke(null, signal);
+      if (pid !== child?.pid) throw Error('Router changed during probe');
+      return snapshot();
+    },
+  });
+  server.listen(port, '127.0.0.1');
+  const ownsListener = () => server.listening && ownsPort(process.pid, port, false);
   const pause = ms => delay(ms, undefined, { signal: lifetime.signal }).catch(() => {});
   const done = (async () => {
-    while (!closing) {
+    monitor.launch();
+    while (!lifetime.signal.aborted) {
       const proc = child = fork(script, ['router-child', String(port), String(++generation), ...(launchd ? ['launchd'] : [])], {
-        execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+        execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       });
-      const lifetimeOfChild = new AbortController();
-      const rest = ms => delay(ms, undefined, { signal: AbortSignal.any([lifetime.signal, lifetimeOfChild.signal]) }).catch(() => {});
-      let alive = true, busy;
+      const exited = new AbortController();
+      const signal = AbortSignal.any([lifetime.signal, exited.signal]);
+      const rest = ms => delay(ms, undefined, { signal }).catch(() => {});
       const pulse = () => {
-        if (proc.connected && alive && !closing) proc.send({ pulse: true, loaded: runner.loaded(), status: worker.status() });
+        if (proc.connected) proc.send({ pulse: { idle: server.idle() } });
       };
       const heartbeat = launchd ? setInterval(pulse, heartbeatMs) : undefined;
       if (launchd) pulse();
-      ended = new Promise(resolve => {
-        const finish = () => { alive = false; lifetimeOfChild.abort(); busy?.controller.abort(); resolve(); };
-        proc.once('exit', finish);
-        proc.once('error', error => { if (!proc.pid) finish(); else console.error(error.message); });
-      });
-      proc.on('message', async ({ id, action, value }) => {
-        if (action === 'abort') {
-          if (busy?.id === id) busy.controller.abort();
-          return;
-        }
-        if (!alive) return;
-        const controller = new AbortController();
-        const operation = async () => {
-          if (action === 'sushi') return runner.start();
-          if (action === 'release') return runner.stop();
-          if (action === 'retire') return worker.stop(value === true);
-          if (action === 'private' && (value === flash || managed.has(value))) return worker.start(value, controller.signal);
-          throw Error('Unknown model operation');
+      const ended = new Promise(resolve => {
+        const finish = () => {
+          if (exited.signal.aborted) return;
+          exited.abort();
+          clearInterval(heartbeat);
+          child = undefined;
+          for (const entry of pending.values()) {
+            entry.proc = undefined;
+            if (!entry.request) entry.finish(Error('Router restarting'));
+          }
+          resolve();
         };
-        const response = { id };
-        if (busy) response.error = 'Model operation already in progress';
-        else {
-          busy = { id, controller, task: operation() };
-          try { response.result = await busy.task; }
-          catch (error) { response.error = error.message; }
-          finally { busy = undefined; }
-        }
-        if (alive && proc.connected) proc.send({ ...response, status: worker.status(), loaded: runner.loaded() });
+        proc.once('exit', finish);
+        proc.on('error', error => { if (!proc.pid) finish(); else console.error(error.message); });
       });
-      if (!monitorStatus) monitor.launch();
-      else notify(monitorStatus);
+      proc.on('message', ({ id, result, error }) => {
+        const entry = pending.get(id);
+        if (entry?.proc === proc && proc === child) entry.finish(error && Error(error), result);
+      });
+      for (const entry of pending.values()) dispatch(entry);
       onStart(proc);
       let misses = 0;
-      while (alive && !closing) {
+      while (!signal.aborted) {
         await rest(interval);
-        if (!alive || closing) break;
+        if (signal.aborted) break;
         if (await monitor.check(proc.pid) !== false) { misses = 0; continue; }
-        if (!alive || closing || ++misses < 3) continue;
+        if (signal.aborted || ++misses < 3) continue;
         if (misses === 3) {
-          // A stopped process can resume existing streams in place.
           proc.kill('SIGCONT');
           await rest(grace);
           continue;
         }
-        if (busy || !await isQuiet(proc.pid, port)) continue;
+        if (!await ownsListener()) continue;
         await rest(Math.min(interval, 1000));
-        if (!alive || closing || busy) continue;
+        if (signal.aborted) break;
         if (await monitor.check(proc.pid) !== false) { misses = 0; continue; }
-        if (!alive || closing || busy || !await isQuiet(proc.pid, port)) continue;
-        if (alive && !closing && !busy) {
-          console.warn('Local router unresponsive with no live clients. Replacing the HTTP process.');
+        if (signal.aborted || !await ownsListener()) continue;
+        if (!signal.aborted) {
+          console.warn('Replacing unresponsive router. Keeping client streams and model queue in the controller.');
           proc.kill('SIGKILL');
           await ended;
         }
       }
       await ended;
-      clearInterval(heartbeat);
-      await busy?.task.catch(() => {});
-      await worker.stop();
-      await runner.stop();
-      if (closing) break;
+      if (lifetime.signal.aborted) break;
       replacements = replacements.filter(t => Date.now() - t < 300_000);
       replacements.push(Date.now());
-      if (replacements.length >= 3) await pause(60_000);
-      else await pause(250);
+      await pause(replacements.length >= 3 ? 60_000 : 250);
     }
   })();
-  return { done, async close() {
-    if (!closing) {
-      closing = true;
-      lifetime.abort();
-      monitor.close();
-      child?.kill('SIGTERM');
-    }
-    await done;
-  } };
+  let closing;
+  async function shutdown() {
+    lifetime.abort();
+    monitor.close();
+    for (const entry of pending.values()) entry.finish(Error('Router shutting down'));
+    child?.kill('SIGKILL');
+    await Promise.all([server.shutdown(), done]);
+  }
+  return { done, close: () => closing ??= shutdown() };
 }

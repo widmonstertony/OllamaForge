@@ -167,8 +167,8 @@ export async function* monitoredStream(next, signal, policy, retry) {
     await iterator?.return?.();
   }
   signal.throwIfAborted();
-  // Release the dead HTTP connection before waiting. The independent
-  // supervisor never replaces a router with live client connections.
+  // Release only our own attempt before waiting for the router. Other
+  // clients can keep their connections throughout recovery.
   const ready = await monitor.waitForRouter();
   signal.throwIfAborted();
   const again = ready && retry();

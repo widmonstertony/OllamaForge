@@ -1,5 +1,5 @@
 // The installer copies this module and its local dependencies together.
-import { remoteModels, supervise, watchController } from './router-watchdog.mjs';
+import { runRouter, supervise } from './router-watchdog.mjs';
 import { harnessWorker } from './harness-worker.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -130,11 +130,27 @@ async function systemModels() {
   }
 }
 
+// Only this pure step is repeated if a router process fails. Return bytes
+// over IPC only when Sushi requires a modified request.
+export function prepareRequest(managed, { route, body }) {
+  let data;
+  try { data = JSON.parse(body); }
+  catch { return { status: 400, error: 'Invalid JSON' }; }
+  const model = data?.model;
+  if (model !== flash && !managed.has(model)) return { status: 404, error: { message: 'Unknown local model' } };
+  if (model === flash && route === '/v1/responses' && Array.isArray(data.tools)) {
+    const tools = data.tools.filter(t => !['web_search', 'web_search_preview'].includes(t?.type));
+    if (tools.length !== data.tools.length) return { model, body: Buffer.from(JSON.stringify({ ...data, tools })) };
+  }
+  return { model };
+}
+
 export function createRouter(managed, runner = sushiRunner(managed), send = forward, idleMs = 120000,
   worker = harnessWorker({ folder: dir, flash, sushiArgs: serverArgs(os.homedir()) }),
-  sharedModels = systemModels, generation = 0) {
+  sharedModels = systemModels, routing) {
   const waiting = new Set();
-  let idle, active = 0, pending = Promise.resolve();
+  let dispatched;
+  let idle, unloading = false, active = 0, pending = Promise.resolve();
   function enqueue(fn) {
     const task = pending.then(fn);
     pending = task.catch(() => {});
@@ -146,9 +162,18 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
       return json(res, 403, { error: 'Local clients only' });
     }
     const route = req.url.split('?')[0];
+    const requestId = req.headers['x-ollamaforge-harness'];
+    const controller = new AbortController();
+    const signal = controller.signal;
+    res.once('close', () => controller.abort());
     if (req.method === 'GET' && route === '/health') {
-      return json(res, 200, { service: 'ollamaforge-local', router: { pid: process.pid, generation }, flash, context: selector.contextWindow, loaded: runner.loaded(), active,
-        monitor: worker.monitor?.(), harness: worker.status(), queued: waiting.has(req.headers['x-ollamaforge-harness']) });
+      // A running generation and its queue do not depend on the parser.
+      // Their own Harness probes must not abort a healthy long prefill.
+      const known = requestId && (dispatched === requestId || waiting.has(requestId));
+      const state = !routing ? { router: { pid: process.pid, generation: 0 } }
+        : known ? routing.snapshot() : await routing.health(signal);
+      return json(res, 200, { service: 'ollamaforge-local', ...state, flash, context: selector.contextWindow,
+        loaded: runner.loaded(), active, harness: worker.status(), queued: waiting.has(requestId) });
     }
     // Preserve older installations that serve the Codex catalog here too.
     if (req.method === 'GET' && route === '/models' && fs.existsSync(path.join(dir, 'models.json'))) {
@@ -166,27 +191,21 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
       if ((bytes += part.length) > 64 * 1024 ** 2) return json(res, 413, { error: 'Too large' });
       parts.push(part);
     }
-    let body = Buffer.concat(parts), data;
-    try { data = JSON.parse(body); } catch { return json(res, 400, { error: 'Invalid JSON' }); }
-    const isFlash = data?.model === flash;
-    if (!isFlash && !managed.has(data?.model)) return json(res, 404, { error: { message: 'Unknown local model' } });
-    if (isFlash && route === '/v1/responses' && Array.isArray(data.tools)) {
-      // Sushi rejects hosted search. Preserve native client functions and their schemas.
-      data.tools = data.tools.filter(t => !['web_search', 'web_search_preview'].includes(t?.type));
-      body = Buffer.from(JSON.stringify(data));
-    }
-    const requestId = req.headers['x-ollamaforge-harness'];
+    const request = { route, body: Buffer.concat(parts) };
     const privateRequest = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(requestId);
     if (privateRequest) waiting.add(requestId);
-    const controller = new AbortController();
-    res.once('close', () => controller.abort());
     active++;
     clearTimeout(idle);
     try {
       await enqueue(async () => {
         waiting.delete(requestId);
         if (res.destroyed) return;
-        const signal = controller.signal;
+        const plan = routing ? await routing.prepare(request, signal) : prepareRequest(managed, request);
+        if (res.destroyed || signal.aborted) return;
+        if (plan.status) return json(res, plan.status, { error: plan.error });
+        const { model, body = request.body } = plan;
+        const isFlash = model === flash;
+        if (privateRequest) dispatched = requestId;
         if (!privateRequest) {
           await worker.stop();
           if (res.destroyed) return;
@@ -203,13 +222,13 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
         if (res.destroyed) return;
         if (loaded.length) {
           await worker.stop();
-          if (!isFlash && loaded.some(m => m.name === data.model)) {
+          if (!isFlash && loaded.some(m => m.name === model)) {
             if (!res.destroyed) await send(ollama + route, body, res, signal);
             return;
           }
           return json(res, 409, { error: { message: 'Shared Ollama is busy. Its models were left untouched.' } });
         }
-        const url = await worker.start(data.model, signal);
+        const url = await worker.start(model, signal);
         try {
           if (!res.destroyed) await send(url + route, body, res, signal);
         } finally {
@@ -220,10 +239,14 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
         }
       });
     } finally {
+      if (dispatched === requestId) dispatched = undefined;
       waiting.delete(requestId);
       if (--active === 0 && (runner.loaded() || worker.status().loaded)) {
         idle = setTimeout(() => enqueue(async () => {
-          if (active === 0) { await worker.stop(); await runner.stop(); }
+          if (active !== 0) return;
+          unloading = true;
+          try { await worker.stop(); await runner.stop(); }
+          finally { unloading = false; }
         }), idleMs).unref();
       }
     }
@@ -233,12 +256,8 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
     if (!res.headersSent) json(res, 503, { error: { message: error.message } });
     else res.destroy();
   }));
-  let connections = 0;
-  server.on('connection', socket => {
-    connections++;
-    socket.once('close', () => connections--);
-  });
-  server.idle = () => active === 0 && connections === 0;
+  // The child checks live sockets itself against the kernel TCP table.
+  server.idle = () => active === 0 && !unloading && !runner.loaded() && !worker.status().loaded;
   server.shutdown = async () => {
     server.close();
     await pending;
@@ -256,20 +275,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const managed = new Set(JSON.parse(fs.readFileSync(path.join(dir, 'ollama.json'))));
     const script = fileURLToPath(import.meta.url);
     if (process.argv[2] === 'router-child' && process.send) {
-      const models = remoteModels();
-      const { runner, worker } = models;
-      const port = Number(process.argv[3]);
-      const server = createRouter(managed, runner, forward, 120000, worker, systemModels, Number(process.argv[4]));
-      server.listen(port, host);
-      const stopWatching = process.argv[5] === 'launchd' && watchController({ port, models, idle: server.idle });
-      for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
-        if (stopWatching) stopWatching();
-        await server.shutdown();
-        process.exit(0);
-      });
+      runRouter(request => prepareRequest(managed, request));
     } else {
-      const service = supervise({ script, launchd: process.ppid === 1, port: 11441, managed, flash, runner: sushiRunner(managed),
-        worker: harnessWorker({ folder: dir, flash, sushiArgs: serverArgs(os.homedir()) }) });
+      const service = supervise({ script, launchd: process.ppid === 1, port: 11441,
+        createServer: routing => createRouter(managed, undefined, forward, 120000, undefined, systemModels, routing) });
       for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.close());
       await service.done;
     }
