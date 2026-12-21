@@ -497,6 +497,17 @@ export function serveHarness() {
   return child;
 }
 
+// Harness 0.3 authenticates plugin routes at the Web server before calling
+// the restart guard. Use the launcher's normal loopback login for both paths.
+async function localWebLogin(port) {
+  const privateURL = getHarnessWebURL(port);
+  const entry = await fetch(privateURL, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
+  const cookie = entry.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  await entry.body?.cancel();
+  if (!cookie) throw new Error('Harness Web login failed. No restart was requested.');
+  return { privateURL, cookie };
+}
+
 export async function launchHarness(options, { recovering = false } = {}) {
   if (process.platform === 'darwin' && !recovering) fs.rmSync(WEB_PAUSED, { force: true });
   if (process.platform === 'win32') {
@@ -520,9 +531,7 @@ export async function launchHarness(options, { recovering = false } = {}) {
   while (Date.now() < deadline) {
     let readyURL;
     try {
-      const privateURL = getHarnessWebURL(options.port);
-      const entry = await fetch(privateURL, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
-      const cookie = entry.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+      const { privateURL, cookie } = await localWebLogin(options.port);
       const response = await fetch(url, { headers: { cookie }, signal: AbortSignal.timeout(2000) });
       if (response.ok && /<html/i.test(await response.text())) {
         readyURL = privateURL;
@@ -568,8 +577,10 @@ async function prepareIdleRestart(pid) {
   }
   const keyFile = path.join(RUNTIME, 'restart.key');
   if (!fs.existsSync(keyFile)) throw new Error('The running Harness predates safe restart checks. Stop it explicitly after its tasks finish, then launch again.');
+  const { cookie } = await localWebLogin(settings.port);
   const response = await fetch('http://127.0.0.1:' + settings.port + '/ollamaforge/prepare-restart', {
-    method: 'POST', headers: {
+    method: 'POST', redirect: 'error', headers: {
+      cookie,
       authorization: 'Bearer ' + fs.readFileSync(keyFile, 'utf8'),
       ...(pid == null ? {} : { 'x-ollamaforge-parent-pid': String(pid) }),
     },
