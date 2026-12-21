@@ -9,7 +9,7 @@ import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS,
 import { webTimeoutPatch } from './deepseek-stall.mjs';
 import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 
-export const DSH_VERSION = '0.2.1-rc.2';
+export const DSH_VERSION = '0.3.0-rc.4';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const RUNTIME = path.join(ROOT, '.runtime', 'deepseek-harness');
@@ -18,7 +18,7 @@ const HOME = path.join(RUNTIME, 'home');
 const PATCH = path.join(RUNTIME, 'ollamaforge.patch.yml');
 const SETTINGS = path.join(RUNTIME, 'connection.json');
 const LOCAL_KEY = 'OLLAMAFORGE_LOCAL_DSH_KEY';
-const UNDICI_VERSION = '8.11.2';
+const UNDICI_VERSION = '8.14.1';
 const WEB_LOG = path.join(RUNTIME, 'web.stdout.log');
 const WEB_PAUSED = path.join(RUNTIME, 'web.paused');
 
@@ -279,7 +279,7 @@ function run(program, args, options = {}) {
   return result;
 }
 
-function ensureInstalled() {
+async function ensureInstalled() {
   const dependencies = [...DSH_PACKAGES.map(name => [name, DSH_VERSION]), ['undici', UNDICI_VERSION]];
   if (dependencies.every(([name, version]) => {
     const manifest = path.join(RUNTIME, 'node_modules', name, 'package.json');
@@ -289,6 +289,8 @@ function ensureInstalled() {
   const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.resolve(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(file => file && fs.existsSync(file));
   if (!npm) throw new Error('Cannot find npm-cli.js beside Node. Run this command through npm run connect:deepseek.');
+  // Do not replace plugins under a running agent, even when only the version changed.
+  if (fs.existsSync(SETTINGS)) await stopHarness({ onlyIfIdle: true });
   run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...dependencies.map(([name, version]) => `${name}@${version}`)], { stdio: 'inherit' });
 }
 
@@ -378,7 +380,7 @@ export async function connectHarness(options) {
   }
   if (options['tool-profile']) connection.toolProfile = options['tool-profile'];
   if (options['browser-mode']) connection.browserMode = options['browser-mode'];
-  ensureInstalled();
+  await ensureInstalled();
   fs.mkdirSync(HOME, { recursive: true });
   const previous = fs.existsSync(SETTINGS) ? JSON.parse(fs.readFileSync(SETTINGS)) : {};
   const workspace = resolveProjectWorkspace(options.workspace ?? previous.workspace ?? ROOT);
@@ -449,6 +451,9 @@ export async function connectHarness(options) {
       guards.push({ id: original.id, disabled: true }, { insert: [{ ...local, id: 'ollamaforge-headless-compaction' }] });
     }
     if (profile === 'web') {
+      // DSH 0.3 ships a second CUA registry in the Web profile. Keep the
+      // shared native adapter used by our Web and headless profiles.
+      if (webTree.some(row => row.id === 'cua-runtime')) guards.push({ id: 'cua-runtime', disabled: true });
       if (process.platform === 'darwin') {
         guards.push(webTimeoutPatch(JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers));
         guards[0].inject.push('ollamaforgeTurnResumeReady');

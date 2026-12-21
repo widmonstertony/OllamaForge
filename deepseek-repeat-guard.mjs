@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { requestShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
-import { localProvider } from './deepseek-inference-fetch.mjs';
+import { agentRoute, localProvider } from './deepseek-inference-fetch.mjs';
 
 export const inject = ['workingDirectory'];
 export const name = 'ollamaforge-repeat-guard';
@@ -33,7 +33,7 @@ function shellProbe(exec, cwd) {
 }
 
 export function apply(ctx) {
-  const local = agent => localProvider(agent?.options?.provider);
+  const local = agent => localProvider(agentRoute(agent)?.provider);
   const cwd = agent => ctx.workingDirectory.get(agent.session);
   const finish = (agent, next) => requestShellLoopWrapUp(agent) ? next() : { kind: 'reject' };
   const recent = new WeakMap();

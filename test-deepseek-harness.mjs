@@ -1,3 +1,4 @@
+import { withToolView, projectLocalTools } from './deepseek-local-tools.mjs';
 import assert from 'node:assert/strict';
 import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConnection, buildHarnessPatch, auditControlEvents, withDefaultHarnessLocale, withoutTurnOverlay } from './deepseek-harness.mjs';
 import { projectNativeResult } from './deepseek-native-provider.mjs';
@@ -403,3 +404,26 @@ await assert.rejects(() => discoverConnection({
   'extra-model': 'missing', 'extra-context': 131072,
 }, async () => ({ data: [{ id: 'short' }] })), /Extra model/);
 console.log('PASS: DeepSeek Harness local endpoint validation, installed-model discovery, 128K capacity, non-vision declaration and isolated profile patch. No runtime download or inference in unit tests.');
+
+async function outgoingTools(request, project) {
+  const [body] = await Array.fromAsync(withToolView(async function* () {
+    await Promise.resolve();
+    yield projectLocalTools(JSON.stringify(request));
+  }, project));
+  return JSON.parse(body);
+}
+
+const writeSchema = { name: 'write', parameters: { properties: { content: { type: 'string' } } } };
+const chat = { messages: [], tools: [{ type: 'function', function: writeSchema }] };
+const responses = { input: [], tools: [{ type: 'function', ...writeSchema }], tool_choice: 'auto', parallel_tool_calls: true };
+const [encodedChat, wrapUp, filtered] = await Promise.all([
+  outgoingTools(chat, tools => tools.map(encodeWriteSchema)),
+  outgoingTools(responses, () => []),
+  outgoingTools(responses, tools => tools.filter(tool => tool.name === 'write')),
+]);
+assert.deepEqual(encodedChat.tools[0].function.parameters.required, ['ending']);
+assert.deepEqual(wrapUp, { input: [] });
+assert.deepEqual(filtered, responses);
+assert.equal(projectLocalTools(JSON.stringify(chat)), JSON.stringify(chat));
+assert.equal(writeSchema.parameters.required, undefined);
+console.log('PASS: Concurrent local tool schemas and text-only wrap-up stay isolated across adapter requests.');

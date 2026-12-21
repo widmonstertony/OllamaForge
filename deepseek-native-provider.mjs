@@ -32,15 +32,15 @@ export async function apply(ctx, config = {}) {
   const root = path.dirname(fileURLToPath(import.meta.url));
   const require = createRequire(path.join(root, '.runtime', 'deepseek-harness', 'package.json'));
   const load = specifier => import(pathToFileURL(require.resolve(specifier)).href);
-  const [{ CuaDriver }, { createMcpToolDefinition }, { ComputerUseProviderName }] = await Promise.all([
+  const [{ CuaDriver }, { createMcpToolDefinition }, { brandString }] = await Promise.all([
     import(pathToFileURL(path.join(root, '.runtime', 'deepseek-harness', 'node_modules', '@trycua', 'cua-driver', 'dist', 'index.js')).href),
-    load('@deepseek-ai/dsh-mcp-client'), load('@deepseek-ai/dsh-computer-use/brand'),
+    load('@deepseek-ai/dsh-mcp-client'), load('@deepseek-ai/dsh-brand'),
   ]);
   let driver;
   const lifetime = new AbortController();
   const pending = new Set();
   const dispose = ctx.effect(function* () {
-    yield ctx.computerUse.register(ComputerUseProviderName('ollamaforge-cua-driver-native'));
+    yield ctx.computerUse.register(brandString('ollamaforge-cua-driver-native'));
     yield async () => {
       lifetime.abort();
       await Promise.allSettled([...pending]);

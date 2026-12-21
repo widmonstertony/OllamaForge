@@ -69,8 +69,8 @@ function Test-OllamaForgeBackgroundTask($Task, [string]$Runner, $Action) {
 }
 
 function Test-OllamaForgeNodeVersion([version]$Version) {
-    return (($Version -ge [version]'24.22.1' -and $Version.Major -eq 24) -or
-        ($Version -ge [version]'26.12.1' -and $Version.Major -eq 26))
+    return (($Version -ge [version]'24.22.3' -and $Version.Major -eq 24) -or
+        ($Version -ge [version]'26.13.1' -and $Version.Major -eq 26))
 }
 
 function Resolve-OllamaForgeNode {
@@ -87,7 +87,7 @@ function Resolve-OllamaForgeNode {
             } catch { }
         }
     }
-    throw 'Install supported Node.js: 24.22.1+ (24.x) or 26.12.1+ (26.x), then retry.'
+    throw 'Install supported Node.js: 24.22.3+ (24.x) or 26.13.1+ (26.x), then retry.'
 }
 
 function Resolve-OllamaForgeOllama {

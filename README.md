@@ -10,7 +10,7 @@ to a local provider and hid new native models after updates.
 
 ## Setup without changing native Codex
 
-Install Node 24.22.1+ and Ollama, install a local model yourself, clone this repo,
+Install Node 24.22.3+ and Ollama, install a local model yourself, clone this repo,
 then run:
 
 ~~~sh
@@ -277,7 +277,7 @@ The launcher selects the supported NVIDIA GPU with the most VRAM. For an RTX 409
 
 ### One-command SC117 Abliterated deployment
 
-On Windows x64, install a supported Node version (24.22.1+ on 24.x or 26.12.1+ on 26.x), the Codex-capable Ollama release and an NVIDIA driver. Open Codex once. Allow about 90 GiB free on SSD for a fresh install. The hardware check requires at least 60 GiB system RAM and an NVIDIA GPU with at least 11 GiB reported VRAM.
+On Windows x64, install a supported Node version (24.22.3+ on 24.x or 26.13.1+ on 26.x), the Codex-capable Ollama release and an NVIDIA driver. Open Codex once. Allow about 90 GiB free on SSD for a fresh install. The hardware check requires at least 60 GiB system RAM and an NVIDIA GPU with at least 11 GiB reported VRAM.
 
 ~~~powershell
 npm run deploy:strata-abliterated
@@ -483,13 +483,18 @@ resubmission. The supervisor itself never replays requests or tools.
 
 On macOS, Harness Web checks an explicit local model `stop` at the turn
 boundary. After a successful tool step, a short reply ending with a concrete
-promise like “Let me read the output file” can trigger one in-turn continuation.
-The progress panel marks it. Conservative English and Chinese patterns skip
-completion summaries, questions, conditional offers and ambiguous phrases.
-Cancellation, queued input and uncertain tool results also suppress it.
-At most one new native file inspection or explicitly requested change to a
-different workspace file is allowed before a text-only wrap-up. Shell commands,
-external actions and overwrites are blocked. Closed turns stay closed.
+promise like “Let me read the output file” can resume the same turn. The
+progress panel counts continuations. Conservative English and Chinese patterns
+skip completion summaries, questions and conditional offers. Cancellation,
+queued input and uncertain tool results also suppress continuation.
+
+The live turn can keep using Shell and other tools under the same permissions.
+It can resume up to three times with fresh progress between stops. After the
+first resumption, 64 further steps, 128 tool attempts or three consecutive
+steps without a successful tool trigger wrap-up. The guard reserves normalized
+calls before dispatch and blocks repeat writes to the same file. Different
+commands with equivalent effects may still evade deduplication. Closed turns
+stay closed. Crash recovery has separate, stricter limits.
 
 On macOS a login agent can periodically run `node deepseek-harness.mjs recover`.
 If the Web process exited and its port is free, the saved runtime reopens.

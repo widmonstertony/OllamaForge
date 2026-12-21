@@ -1,3 +1,4 @@
+import { projectLocalTools } from './deepseek-local-tools.mjs';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { BACKSTOP_MS, monitoredFetch } from './deepseek-stall.mjs';
@@ -5,6 +6,10 @@ import { createRequire } from 'node:module';
 
 export const PRIMARY_LOCAL_PROVIDER = 'ollamaforge-local';
 export const ALTERNATE_LOCAL_PROVIDER = 'ollamaforge-local-alt';
+
+export function agentRoute(agent) {
+  return agent?.model?.current?.() ?? agent?.options;
+}
 
 export function localProvider(id) {
   return id === PRIMARY_LOCAL_PROVIDER || id === ALTERNATE_LOCAL_PROVIDER;
@@ -55,6 +60,12 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
         body.context_management = [{ type: 'compaction', compact_threshold: connection.contextWindow }];
         options.body = JSON.stringify(body);
       }
+    }
+    const body = projectLocalTools(options.body);
+    if (body !== options.body) {
+      options.body = body;
+      options.headers = new Headers(options.headers);
+      options.headers.delete('content-length');
     }
     let queued;
     if (connection.privateWorker && routes.get(url) === 'http://127.0.0.1:11441/v1') {

@@ -1,6 +1,7 @@
+import { withToolView } from './deepseek-local-tools.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { localProvider } from './deepseek-inference-fetch.mjs';
+import { agentRoute, localProvider } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-shell-loop-guard';
 export const inject = ['agents', 'tools', 'workingDirectory', 'systemPrompt', 'llm'];
@@ -72,7 +73,7 @@ async function* wrapUpStream(next, signal) {
 }
 
 export function apply(ctx) {
-  const currentTurn = agent => localProvider(agent?.options?.provider) ? turns.get(agent) : undefined;
+  const currentTurn = agent => localProvider(agentRoute(agent)?.provider) ? turns.get(agent) : undefined;
   const callKey = exec => shellCall(exec, ctx.workingDirectory);
 
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
@@ -83,7 +84,7 @@ export function apply(ctx) {
     }
   });
   ctx.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
-    if (!localProvider(agent.options.provider)) return next();
+    if (!localProvider(agentRoute(agent)?.provider)) return next();
     let state = turns.get(agent);
     if (state?.turn !== turn) {
       state = { turn, signal, recent: [] };
@@ -99,19 +100,19 @@ export function apply(ctx) {
       content: [{ type: 'text', text: notice }],
     }] };
   });
-  ctx.on('system-prompt/assemble', async (_assembly, { agent, signal }, next) => {
+  ctx.on('system-prompt/assemble', async (_assembly, { agent, signal, toolStep }, next) => {
     const assembled = await next();
-    if (!localProvider(agent?.options?.provider)) return assembled;
+    if (!localProvider(agentRoute(agent)?.provider)) return assembled;
     const state = currentTurn(agent);
     if (state?.wrapUp && state.signal === signal) return { ...assembled, tools: [] };
-    if (!assembled.tools.some(tool => tool.name === 'edit' || tool.name === 'write')) return assembled;
+    if (!(assembled.tools ?? toolStep?.declarations ?? []).some(tool => tool.name === 'edit' || tool.name === 'write')) return assembled;
     return { ...assembled, sections: [...assembled.sections, {
-      name: 'ollamaforge-coding-verification', text: CODING_GUIDANCE, interpolate: false,
+      name: 'ollamaforge-coding-verification', order: 9000, text: CODING_GUIDANCE, interpolate: false,
     }] };
   });
   ctx.on('llm/stream', (options, next) => {
     const sessionId = wrapUpRequests.get(options.signal);
-    return sessionId && sessionId === options.sessionId && !options.purpose ? wrapUpStream(next, options.signal) : next();
+    return sessionId && sessionId === options.sessionId && !options.purpose ? wrapUpStream(() => withToolView(next, () => []), options.signal) : next();
   });
 
   ctx.tools.guard(exec => {

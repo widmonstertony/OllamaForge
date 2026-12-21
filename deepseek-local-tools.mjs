@@ -1,5 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 export const name = 'ollamaforge-qwen27b-control-tools';
-export const inject = ['systemPrompt'];
+export const inject = ['llm'];
 
 const development = ['read', 'write', 'edit', 'bash', 'shell', 'grep', 'glob', 'ls', 'find'];
 const browser = ['list_pages', 'select_page', 'new_page', 'close_page', 'navigate_page',
@@ -11,8 +12,41 @@ const desktop = ['list_apps', 'list_windows', 'launch_app', 'get_window_state', 
 const enabled = new Set([...development, ...browser, ...desktop]);
 
 export function apply(ctx) {
-  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
-    const assembled = await next();
-    return { ...assembled, tools: assembled.tools.filter(tool => enabled.has(tool.name)) };
-  });
+  ctx.on('llm/stream', (options, next) => options.purpose ? next()
+    : withToolView(next, tools => tools.filter(tool => enabled.has(tool.name))));
+}
+
+// DSH 0.3 owns the tool registry and freezes the agent request. Scope
+// presentation changes to the adapter's outgoing local request instead.
+const presentation = new AsyncLocalStorage();
+
+export function withToolView(next, project) {
+  const views = [...(presentation.getStore() ?? []), project];
+  return (async function* () {
+    const source = presentation.run(views, () => next()[Symbol.asyncIterator]());
+    try {
+      while (true) {
+        const item = await presentation.run(views, () => source.next());
+        if (item.done) return;
+        yield item.value;
+      }
+    } finally { await source.return?.(); }
+  })();
+}
+
+export function projectLocalTools(body) {
+  const views = presentation.getStore();
+  if (!views || typeof body !== 'string') return body;
+  const data = JSON.parse(body);
+  if (!Array.isArray(data.tools)) return body;
+  const isChat = Array.isArray(data.messages);
+  const schemas = isChat ? data.tools.map(t => t.function ?? t) : data.tools;
+  const selected = views.reduce((tools, project) => project(tools), schemas);
+  data.tools = isChat ? selected.map(tool => ({ type: 'function', function: tool })) : selected;
+  if (!selected.length) {
+    delete data.tools;
+    delete data.tool_choice;
+    delete data.parallel_tool_calls;
+  }
+  return JSON.stringify(data);
 }

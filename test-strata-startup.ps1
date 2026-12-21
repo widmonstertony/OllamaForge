@@ -209,10 +209,10 @@ if ($RuntimeOnly) {
         if ($events -ne $case.Events) { throw "Restart lifecycle mismatch: $events" }
     }
     Write-Host 'PASS: restart resumes its supervisor after success/failure, keeps disabled startup off and refuses another checkout.'
-    foreach ($version in @('24.22.1','24.99.0','26.12.1')) {
+    foreach ($version in @('24.22.3','24.99.0','26.13.1')) {
         if (-not (Test-OllamaForgeNodeVersion ([version]$version))) { throw "Supported Node version rejected: $version" }
     }
-    foreach ($version in @('22.0.0','24.22.0','25.0.0','26.12.0','27.0.0')) {
+    foreach ($version in @('22.0.0','24.22.2','25.0.0','26.13.0','27.0.0')) {
         if (Test-OllamaForgeNodeVersion ([version]$version)) { throw "Unsupported Node version accepted: $version" }
     }
     $gpuSet = @(

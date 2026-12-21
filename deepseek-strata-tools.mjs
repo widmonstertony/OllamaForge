@@ -1,9 +1,10 @@
+import { withToolView } from './deepseek-local-tools.mjs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const name = 'ollamaforge-strata-tools';
-export const inject = ['tools', 'systemPrompt'];
+export const inject = ['tools', 'agents', 'llm'];
 const loader = 'load_tools';
 const core = new Set([loader, 'read']);
 const desktop = ['list_windows', 'bring_to_front', 'get_window_state', 'click', 'type_text', 'press_key', 'hotkey', 'scroll']
@@ -56,12 +57,14 @@ export async function apply(ctx) {
       return 'Available next step: ' + matches.join(', ');
     },
   }));
-  ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {
-    const result = await next();
-    if (!agent) return result;
-    const state = agents.get(agent) ?? { selected: new Set() };
-    state.available = result.tools.map(tool => tool.name);
+  ctx.on('llm/stream', (options, next) => {
+    const agent = options.sessionId && ctx.agents.get(options.sessionId);
+    if (!agent || options.purpose) return next();
+    const state = agents.get(agent) ?? { selected: new Set([loader]) };
     agents.set(agent, state);
-    return { ...result, tools: toolPresentation(agent, result.tools, state.selected) };
+    return withToolView(next, tools => {
+      state.available = tools.map(tool => tool.name);
+      return toolPresentation(agent, tools, state.selected);
+    });
   });
 }

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { isShellLoopWrapUp, requestShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
 import { atomicWrite } from './ollama-chatgpt-hybrid.mjs';
 import { monitoredStream, stallPolicy, STALL_CODE, ROUTER_CODE } from './deepseek-stall.mjs';
-import { localProvider, MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
+import { agentRoute, localProvider, MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-turn-resume';
 export const inject = ['sessionController', 'sessions', 'tools', 'llm', 'agents'];
@@ -48,6 +48,10 @@ function hasInterruptedTail(events, receipt, allowOpen) {
 }
 
 export function recoveryPlan(events, receipt) {
+  return auditTurn(events, receipt, 0);
+}
+
+function auditTurn(events, receipt, priorNotices) {
   if (!receipt || !localProvider(receipt.provider) || !receipt.model ||
       !Number.isSafeInteger(receipt.count) || receipt.count < 1 || events.length < receipt.count) return;
   const prefix = events.length === receipt.count ? events : events.slice(0, receipt.count);
@@ -86,13 +90,14 @@ export function recoveryPlan(events, receipt) {
       if (data.outcome !== 'allowed-once' || !approvals.has(data.id)) return;
       approvals.delete(data.id);
     }
-    if (type === 'user/message' && [resumeKind, stopKind].includes(data.source?.kind)) return;
+    if (type === 'user/message' && data.source?.kind === resumeKind) return;
+    if (type === 'user/message' && data.source?.kind === stopKind && --priorNotices < 0) return;
     if (data.step === latest.data.step && ['assistant/message', 'tool/call', 'step/end'].includes(type)) return;
     if (type === 'assistant/message') {
       for (const block of data.message.content) if (block.type === 'tool-call') requested.add(block.id);
     }
   }
-  if (requested.size || pending.size || jobs.size || approvals.size) return;
+  if (priorNotices || requested.size || pending.size || jobs.size || approvals.size) return;
   return completed;
 }
 
@@ -138,30 +143,61 @@ export function promisesAction(text) {
   return en.test(last) && /^(?:check|inspect|read|look at|search|find|verify|test|run|compare|review|capture|analyze|trace|fix|edit|update|write|create|add|open|examine) .{1,180}$/i.test(last.replace(en, ''));
 }
 
-// Keep a model's promise from expanding the scope of the original task.
-function requestedFile(exec, cwd, prompt) {
-  if (!fileChanges.has(exec.name)) return false;
-  const target = path.resolve(cwd, argsOf(exec.arguments).file_path);
-  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
-  if (existing && (!existing.isFile() || existing.nlink !== 1)) return false;
-  if (exec.name === 'write' && existing) return false;
-  const resolved = path.join(fs.realpathSync(path.dirname(target)), path.basename(target));
-  const relative = path.relative(fs.realpathSync(cwd), resolved);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false;
-  const filename = relative.replaceAll(path.sep, '/');
-  return prompt.split(/[。！？\n,，;；]/).some(part => {
-    const action = part.match(/写入|创建|修改|编辑|更新|\b(?:write|create|edit|update)\b/i);
-    if (!action || /不|别|禁止|\b(?:not|never|avoid|without)\b/i.test(part)) return false;
-    const tokens = part.slice(action.index + action[0].length).trim().replace(/\.$/, '').split(/[\s"'“”「」]+/);
-    const first = tokens.find(Boolean);
-    return first === filename || first === './' + filename;
-  });
+// A live stop still has the original agent, permissions, tools and cancellation
+// signal. Crash recovery has less evidence and keeps its stricter replayGuard.
+const limits = { nudges: 3, steps: 64, calls: 128, stalled: 3 };
+const shells = new Set(['bash', 'pwsh', 'shell']);
+
+function operationKey(call, cwd) {
+  const { name } = call;
+  const args = { ...argsOf(call.arguments) };
+  if (shells.has(name)) {
+    if (typeof args.command !== 'string' || !args.command.trim()) throw Error('Missing command');
+    // A different timeout, approval label or spelling of ./out is not
+    // permission to append again. Never execute the normalized string.
+    const workdir = path.resolve(cwd, args.workdir ?? '.');
+    const command = args.command.trim().replace(/\r\n/g, '\n')
+      .replace(/(>>?)\s*(?:\.\/)?([^\s;&|<>]+)/g, '$1$2').replace(/;\s*$/, '');
+    return signature('shell', { command, workdir });
+  }
+  if (typeof args.file_path === 'string') args.file_path = fileTarget(args, cwd);
+  return signature(name, args);
 }
 
-function prematureStop(events, turn, cwd) {
+function continuation(receipt, completed, cwd) {
+  const seen = new Set(completed.map(call => operationKey(call, cwd)));
+  const written = new Set(completed.filter(call => fileChanges.has(call.name)).map(call => fileTarget(call.arguments, cwd)));
+  const state = {
+    ...receipt, premature: true, nudges: 0, calls: 0, stalled: 0, progress: false,
+    guard(exec) {
+      if (state.closing || state.calls >= limits.calls) return '续跑已到上限，请直接汇报结果。';
+      const args = argsOf(exec.arguments);
+      if (exec.signal?.aborted || args?.run_in_background || args?.sandbox_permissions === 'require_escalated') {
+        return '自动续跑不启动后台任务或申请额外权限。请说明阻塞原因。';
+      }
+      const key = operationKey(exec, cwd);
+      if (seen.has(key)) return '此操作已完成或已提交，请复用结果，不要重复执行。';
+      if (fileChanges.has(exec.name)) {
+        const target = fileTarget(args, cwd);
+        if (!target) return '缺少可核对的文件路径。';
+        if (exec.name === 'write' && written.has(target)) return '此文件已写入，请检查现有内容后按需局部编辑。';
+        written.add(target);
+      }
+      // Reserve synchronously after the normal Harness policy check,
+      // before parallel execution. Never retry an ambiguous failed effect.
+      seen.add(key);
+      state.calls++;
+    },
+  };
+  return state;
+}
+
+function prematureStop(events, turn, cwd, current) {
   const end = events.at(-1);
   if (end?.type !== 'step/end' || end.data.turn !== turn) return;
   const step = end.data.step;
+  if (current && (current.turn !== turn || current.closing || current.nudges >= limits.nudges ||
+      step <= current.lastNotice + 1)) return;
   const index = events.length - 2;
   const event = events[index];
   if (event?.type !== 'assistant/message' || event.data.turn !== turn || event.data.step !== step) return;
@@ -177,27 +213,17 @@ function prematureStop(events, turn, cwd) {
   const input = history.findLast(e => e.type === 'user/message' && e.data.source?.kind === 'user')?.data;
   if (history.some(e => e.type === 'job/settled' && e.data.status !== 'completed')) return;
   if (!input?.source.rpcId || history.some(e => e.type === 'user/message' &&
-      [stopKind, 'ollamaforge-shell-loop', 'ollamaforge-repeat-guard'].includes(e.data.source?.kind))) return;
+      ['ollamaforge-shell-loop', 'ollamaforge-repeat-guard'].includes(e.data.source?.kind))) return;
   const prompt = input.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
   if (!prompt || /仅回答|只回答|先别|别执行|不要执行|不要继续|只给|暂停|等我确认|停止执行|不要操作|只解释|不要动|只读模式|不要修改|\b(?:stop here|do not execute|only explain|wait for me|do not continue|do not modify)\b/i.test(prompt)) return;
   const receipt = { turn, step, count: index, provider, model, requestId: input.source.rpcId };
-  const completed = recoveryPlan(events.slice(0, index), receipt);
+  if (current && (current.requestId !== receipt.requestId || current.provider !== provider || current.model !== model)) return;
+  const completed = auditTurn(events.slice(0, index), receipt, current?.nudges ?? 0);
   if (!completed?.length || completed.at(-1).step !== step - 1) return;
-  const guard = replayGuard(completed, cwd);
-  const reads = new Set(completed.filter(call => call.name === 'read').map(call => fileTarget(call.arguments, cwd)));
-  let used = false;
-  return { ...receipt, premature: true, guard(exec) {
-    if (used) return '本轮提前结束后只允许补做一项操作，请汇报当前结果。';
-    used = true;
-    const denial = guard(exec);
-    if (denial) return denial;
-    if (exec.name === 'read' && reads.has(fileTarget(exec.arguments, cwd))) return '此文件已经读取，请复用已有结果。';
-    if (readOnly.has(exec.name)) return;
-    // A promise in model output never authorizes shell commands, remote
-    // operations or changes to files the user did not explicitly request.
-    if (requestedFile(exec, cwd, prompt)) return;
-    return '自动续跑不能执行未确认的操作，请说明还需用户确认什么。';
-  } };
+  const state = current ?? continuation(receipt, completed, cwd);
+  state.nudges++;
+  state.lastNotice = step;
+  return state;
 }
 
 export function apply(ctx) {
@@ -217,7 +243,13 @@ export function installResume(ctx, runtime, fromRecovery, policyFor = stallPolic
     if (active.has(session.id) && !harmless.has(event.type)) clear(session.id);
     if (event.type === 'turn/end') recovering.delete(session);
     const state = recovering.get(session);
-    if (state?.premature && event.type === 'step/end' && event.data.turn === state.turn && event.data.step === state.step + 1) {
+    if (!state?.premature || event.data?.turn !== state.turn || state.closing) return;
+    if (event.type === 'tool/result' && !event.data.message?.isError && !event.data.error) state.progress = true;
+    if (event.type !== 'step/end') return;
+    state.stalled = state.progress ? 0 : state.stalled + 1;
+    state.progress = false;
+    if (state.stalled >= limits.stalled || state.calls >= limits.calls || event.data.step - state.step >= limits.steps) {
+      state.closing = event.data.step;
       requestShellLoopWrapUp(ctx.agents.get(session.id));
     }
   });
@@ -226,25 +258,28 @@ export function installResume(ctx, runtime, fromRecovery, policyFor = stallPolic
   // background follow-up, or reopening of previously completed sessions.
   ctx.on('agent/turn-stopping', ({ agent, turn, signal }) => {
     const { session } = agent;
-    if (!validId.test(session.id) || !localProvider(agent.options?.provider) || !session.header.cwd ||
-        session.header.delegationDepth || session.header.isSeeded || recovering.has(session) ||
+    const route = agentRoute(agent);
+    const current = recovering.get(session);
+    if (!validId.test(session.id) || !localProvider(route?.provider) || !session.header.cwd ||
+        session.header.delegationDepth || session.header.isSeeded || (current && !current.premature) ||
         agent.status !== 'running' || signal.aborted || isShellLoopWrapUp(signal) ||
         agent.inbox.hasPending || paused()) return;
     try {
-      const state = prematureStop(session.snapshotEvents(), turn, session.header.cwd);
-      if (!state || state.model !== agent.options.model || state.provider !== agent.options.provider) return;
+      const state = prematureStop(session.snapshotEvents(), turn, session.header.cwd, current);
+      if (!state || state.model !== route.model || state.provider !== route.provider) return;
       recovering.set(session, state);
-      agent.inject({ id: randomUUID(), role: 'user', source: { kind: stopKind, form: 'notice', summary: '检测到模型提前结束，接续一步' },
-        content: [{ type: 'text', text: '上条回复提到了下一步却没有执行。如原请求确实未完成，只补做一项已获授权且未做过的文件操作或检查。复用先前的结果，不重复操作。若已完成、需要确认或无法安全继续，请直接说明当前结果。' }] });
+      agent.inject({ id: randomUUID(), role: 'user', source: { kind: stopKind, form: 'notice', summary: '检测到模型提前结束，继续原任务' },
+        content: [{ type: 'text', text: '上条回复提到了下一步却没有执行。先核对原请求和已有工具结果。若确有未完成的工作，请在原授权范围内调用所需工具，连续完成剩余步骤并验证结果。不要重复已提交的操作，不扩大权限。若已完成、需要用户决定或无法继续，请直接汇报。' }] });
     } catch {
-      recovering.delete(session);
+      if (!current) recovering.delete(session);
       ctx.logger?.warn?.('Could not verify early stop. Leaving the turn closed.');
     }
   });
 
   ctx.on('agent/pre-step', ({ agent, step, turn }, next) => {
     const state = recovering.get(agent.session);
-    if (state?.premature && state.turn === turn && step > state.step + 2) return { kind: 'reject' };
+    if (state?.premature && state.turn === turn &&
+        (step > state.step + limits.steps + 1 || (state.closing && step > state.closing + 1))) return { kind: 'reject' };
     return next();
   });
 

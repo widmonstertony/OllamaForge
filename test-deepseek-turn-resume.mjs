@@ -135,7 +135,7 @@ async function checkPrematureStop() {
       tools: { guard(fn) { guard = fn; } }, agents: { get: () => agent } }, dir, false);
     const stop = () => hooks['agent/turn-stopping']({ agent, turn: 1, signal: cancel.signal });
     stop();
-    return { notices, stop, run: (name, args) => guard({ agent, name, arguments: args }),
+    return { notices, stop, log, emit: (type, data) => hooks['session/event'](session, { type, data }), run: (name, args) => guard({ agent, name, arguments: args }),
       step: step => hooks['agent/pre-step']({ agent, turn: 1, step }, () => ({ kind: 'enter' })) };
   };
   for (const change of [
@@ -160,20 +160,55 @@ async function checkPrematureStop() {
   assert.equal(state.notices.length, 1);
   assert.equal(state.notices[0].source.kind, 'ollamaforge-stop-continuation');
   assert.equal(state.run('read', { file_path: 'out' }), undefined);
-  assert(state.run('read', { file_path: 'other' }));
-  assert.equal(state.step(4).kind, 'enter');
-  assert.equal(state.step(5).kind, 'reject');
+  assert.equal(state.run('read', { file_path: 'other' }), undefined);
+  assert.equal(state.run('bash', { command: 'echo y >> out' }), undefined);
+  assert.match(state.run('bash', { command: 'echo y >> ./out', description: 'retry', timeoutMs: 300 }), /已完成/);
+  assert.equal(state.run('write', { file_path: 'copy.txt', content: 'xy' }), undefined);
+  assert(state.run('write', { file_path: './copy.txt', content: 'different' }));
+  assert.equal(state.run('edit', { file_path: './copy.txt', old_string: 'x', new_string: 'z' }), undefined);
+  assert.equal(state.run('pwsh', { command: 'Get-ChildItem' }), undefined);
+  assert.equal(state.run('list_pages', { start: 0, limit: 2 }), undefined);
+  assert(state.run('list_pages', { limit: 2, start: 0 }));
+  assert(state.run('bash', { command: 'long task', run_in_background: true }));
+  assert(state.run('bash', { command: 'echo x', sandbox_permissions: 'require_escalated' }));
+  assert.equal(state.step(5).kind, 'enter');
+  assert.equal(state.step(68).kind, 'reject');
   assert.match(build().run('bash', { command: 'echo x >> out' }), /已完成/);
   assert(build().run('bash', { command: 'echo x >> ./out' }));
-  assert(build().run('write', { file_path: 'out' }));
+  const loop = build();
+  for (let step = 3; step <= 5; step++) {
+    loop.emit('tool/result', { turn: 1, step, message: { isError: true } });
+    loop.emit('step/end', { turn: 1, step });
+  }
+  assert(loop.run('bash', { command: 'echo unexpected' }));
+  assert.equal(loop.step(7).kind, 'reject');
+  const budget = build();
+  for (let i = 0; i < 128; i++) assert.equal(budget.run('read', { file_path: 'file-' + i }), undefined);
+  assert(budget.run('bash', { command: 'echo excess' }));
+  const more = build();
+  const append = (type, data) => more.log.push({ seq: more.log.length, type, data });
+  for (let step = 3; step <= 7; step += 2) {
+    append('step/start', { turn: 1, step });
+    append('user/message', { source: { kind: 'ollamaforge-stop-continuation' } });
+    append('assistant/message', { step, message: { content: [{ type: 'tool-call', id: String(step) }] } });
+    append('tool/call', { name: 'read', arguments: { file_path: 'file-' + step }, step, callId: String(step) });
+    append('tool/result', { step, message: { toolCallId: String(step), isError: false } });
+    append('step/end', { turn: 1, step });
+    append('step/start', { turn: 1, step: step + 1 });
+    append('assistant/message', { ...more.log[9].data, step: step + 1 });
+    append('step/end', { turn: 1, step: step + 1 });
+    more.stop();
+    assert.equal(more.notices.length, Math.min(3, (step + 1) / 2));
+  }
+  // A later Web restart cannot consume a live stop notice as a new receipt.
+  const prefix = more.log.slice(0, -2);
+  assert.equal(recoveryPlan(prefix, { ...receipt, count: prefix.length, step: 8 }), undefined);
   const readFirst = log => {
     Object.assign(log[5].data, { name: 'read', arguments: { file_path: 'input.txt' } });
     log[2].data.content[0].text = '读取 input.txt，创建 output.txt';
   };
   assert(build(readFirst).run('read', { file_path: './input.txt' }));
   assert.equal(build(readFirst).run('write', { file_path: 'output.txt' }), undefined);
-  assert(build(readFirst).run('write', { file_path: 'out' }));
-  assert(build(readFirst).run('write', { file_path: '../output.txt' }));
-  assert(build(readFirst).run('bash', { command: 'echo test' }));
-  console.log('PASS: Local stop intent, explicit completion, pending work, single action, duplicate and loop limits.');
+  assert.equal(build(readFirst).run('bash', { command: 'echo test' }), undefined);
+  console.log('PASS: Local stop intent, multi-step tools, cancellation, deduplication, bounded progress and loop limits.');
 }

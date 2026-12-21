@@ -1,3 +1,4 @@
+import { withToolView } from './deepseek-local-tools.mjs';
 export const QWEN4_MODEL = 'qwen4-35b-a3b-abliterated-mlx-4bit-128k:latest';
 export const QWEN4_ABLITERATED = /^qwen4-35b-a3b-abliterated(?:-|:|$)/i;
 
@@ -10,7 +11,7 @@ function usesQwen4(route) {
 }
 
 export function encodeWriteSchema(tool) {
-  if (tool.name !== 'write' || tool.parameters.properties?.content?.type !== 'string') return tool;
+  if (tool.name !== 'write' || tool.parameters?.properties?.content?.type !== 'string') return tool;
   return {
     ...tool,
     parameters: {
@@ -66,20 +67,18 @@ async function* decodeWriteCalls(stream) {
 }
 
 export function apply(ctx) {
-  ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {
+  ctx.on('system-prompt/assemble', async (_assembly, { agent, modelSelection, toolStep }, next) => {
     const assembled = await next();
-    if (!usesQwen4(agent?.options)) return assembled;
-    const tools = assembled.tools.map(encodeWriteSchema);
-    if (tools.every((tool, index) => tool === assembled.tools[index])) return assembled;
+    if (!usesQwen4(modelSelection ?? agent?.options)) return assembled;
+    if (!toolStep?.declarations.some(tool => tool.name === 'write')) return assembled;
     return {
       ...assembled,
-      tools,
       sections: [...assembled.sections, {
-        name: 'ollamaforge-qwen4-write-ending',
+        name: 'ollamaforge-qwen4-write-ending', order: 9010,
         text: 'When using write, put all trailing newlines in the separate ending array. For "hello" followed by one newline, send content="hello" and ending=["LF"]. For "hello" with no final newline, send content="hello" and ending=[]. Keep interior newlines and other whitespace in content.',
         interpolate: false,
       }],
     };
   });
-  ctx.on('llm/stream', (options, next) => usesQwen4(options) ? decodeWriteCalls(next()) : next());
+  ctx.on('llm/stream', (options, next) => usesQwen4(options) ? decodeWriteCalls(withToolView(next, tools => tools.map(encodeWriteSchema))) : next());
 }
