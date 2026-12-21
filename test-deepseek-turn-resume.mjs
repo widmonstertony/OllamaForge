@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { installResume, recoveryPlan, replayGuard, promisesAction } from './deepseek-turn-resume.mjs';
+import { monitoredFetch, STALL_CODE } from './deepseek-stall.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-resume-'));
 const id = 'session-1234-abcd';
@@ -23,6 +24,43 @@ append('step/start', { turn: 1, step: 2 });
 const receipt = { ...route, requestId, id, turn: 1, step: 2, count: events.length };
 const completed = recoveryPlan(events, receipt);
 assert.deepEqual(completed, [call]);
+// DSH 0.3 can prune an older turn between two steps of the current turn.
+function withPrune(previousTurn) {
+  const log = structuredClone(events);
+  const original = { type: 'tool/result', surfaceOp: 'append', data: {
+    turn: previousTurn ? 0 : 1, step: 1, message: { id: 'message', role: 'tool', isError: false,
+      source: { kind: 'tool', callId: 'one' }, toolCallId: 'one', content: [{ type: 'text', text: 'old output' }] },
+  } };
+  const seq = previousTurn ? 0 : 6;
+  if (previousTurn) log.unshift(original);
+  else log[seq] = original;
+  const replacement = structuredClone(original);
+  replacement.data.message.content[0].text = 'short';
+  replacement.sourceEventSeqs = [seq];
+  replacement.surfaceOp = { op: 'replace', startSeq: seq, endSeq: seq };
+  log.splice(-1, 0, { type: 'compaction/prune', data: { shadowedSeqs: [seq],
+    shadowedRange: { start: seq, end: seq }, shadowedTokenCount: 5000 } }, replacement);
+  log.forEach((e, i) => { e.seq = i; });
+  return log;
+}
+const planFor = log => recoveryPlan(log, { ...receipt, count: log.length });
+assert.deepEqual(planFor(withPrune(true)), completed);
+assert.deepEqual(planFor(withPrune(false)), completed);
+for (const corrupt of [
+  log => { log.at(-2).sourceEventSeqs = [1]; },
+  log => { log.at(-2).data.message.toolCallId = 'other'; },
+  log => { log.at(-2).data.message.isError = true; },
+  log => { log.at(-2).data.step++; },
+  log => { log.at(-2).surfaceOp.endSeq++; },
+  log => { log.at(-3).data.shadowedSeqs = [1]; },
+  log => { log.at(-3).type = 'other'; },
+  log => { log.at(-2).type = 'other'; },
+  log => { log[6].data.message.isError = true; },
+]) {
+  const log = withPrune(false);
+  corrupt(log);
+  assert.equal(planFor(log), undefined);
+}
 const closed = kind => [...events,
   { type: 'step/end', seq: events.length, data: { turn: 1, step: 2 } },
   { type: 'turn/end', seq: events.length + 1, data: { turn: 1, reason: { kind } } }];
@@ -80,6 +118,31 @@ try {
   abort.abort();
   assert.equal(fs.existsSync(file), false, 'Stop clears eligibility even before turn/end flushes.');
   await stream.return();
+  // Exercise the real stall timer with a silent transport after a previous-turn prune.
+  const pruned = withPrune(true);
+  session.snapshotEvents = () => pruned;
+  session.header.cwd = dir;
+  let checkTool;
+  ctx.tools.guard = fn => { checkTool = fn; };
+  await installResume(ctx, dir, false, () => ({ firstMs: 20, idleMs: 20, graceMs: 10 }));
+  const stalled = async () => {
+    const signal = new AbortController().signal;
+    const attempt = hooks['llm/stream']({ ...request, signal }, async function* () {
+      await monitoredFetch((_, options) => new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+      }), 'fixture', { signal });
+    });
+    const [end] = await Array.fromAsync(attempt);
+    return end.reason.failure.code;
+  };
+  const hold = setTimeout(() => {}, 2000);
+  try {
+    assert.equal(await stalled(), STALL_CODE);
+    assert.match(checkTool({ agent, ...call }), /已完成/);
+    assert.equal(await stalled(), 'OLLAMAFORGE_STALL_STOPPED');
+    assert.equal(fs.existsSync(file), false);
+  } finally { clearTimeout(hold); }
+  console.log('PASS: A verified pruned result permits one stalled inference retry without replaying the completed tool.');
   const seed = () => fs.writeFileSync(file, JSON.stringify(receipt));
   agent.status = 'idle';
   session.snapshotEvents = () => [...closed('interrupted'), { type: 'session/end-seed' }];

@@ -63,8 +63,27 @@ window.__ModuleLoader__.load({
             state.step = d.step;
             phase('waiting', event);
             break;
-          case 'compaction/start': phase('compacting', event); break;
-          case 'compaction/end': phase('starting', event); break;
+          case 'compaction/start':
+            state.compaction = { id: d.compactionId, start: event.time };
+            state.lastCompaction = null;
+            phase('compacting', event);
+            break;
+          case 'compaction/summary':
+            if (state.compaction && state.compaction.id === d.compactionId) {
+              state.compaction.saved = true;
+              state.compaction.tokens = d.usage?.outputTokens;
+            }
+            break;
+          case 'compaction/end': {
+            const current = state.compaction;
+            if (current && current.id !== d.compactionId) break;
+            if (current && (d.error || current.saved)) {
+              state.lastCompaction = { ...current, failed: Boolean(d.error), elapsed: event.time - current.start };
+            }
+            state.compaction = null;
+            phase('starting', event);
+            break;
+          }
           case 'llm/retry':
             if (d.failure?.code === 'OLLAMAFORGE_STALL') state.stallRetry = true;
             if (d.failure?.code === 'OLLAMAFORGE_ROUTER_RECOVERED') state.routerRecovered = true;
@@ -146,8 +165,17 @@ window.__ModuleLoader__.load({
       if (state.earlyStops) lines.push(`模型提前结束，已在原任务中自动续跑 ${state.earlyStops} 次。`);
       if (state.routerRecovered) lines.push('本地路由已恢复，已在原步骤自动重试一次。');
       else if (state.stallRetry) lines.push('检测到推理停滞，已在原步骤自动重试一次。');
-      if (active && now - state.activityAt >= STALE_MS) {
+      if (active && state.phase === 'compacting') {
+        lines.push(now - state.phaseSince >= 600_000
+          ? '整理上下文已超过 10 分钟，仍未收到结束事件，请检查模型服务状态。'
+          : '整理期间不逐条显示摘要输出，可能需要几分钟。无需重复发送“继续”。');
+      } else if (active && now - state.activityAt >= STALE_MS) {
         lines.push(`已 ${duration(now - state.activityAt)} 没收到新的进度，当前无法确认模型或工具是否仍在推进。`);
+      }
+      const compact = state.lastCompaction;
+      if (compact) {
+        const tokens = !compact.failed && Number.isSafeInteger(compact.tokens) ? `，输出 ${compact.tokens} token` : '';
+        lines.push(`最近一次上下文整理${compact.failed ? '未成功' : '已完成'}，耗时 ${duration(compact.elapsed)}${tokens}。`);
       }
       if (active && state.phase === 'approval') {
         const reason = state.approvals.values().next().value;

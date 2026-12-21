@@ -71,6 +71,28 @@ assert.match(staleView, /已完成 2 次工具调用/);
 assert.doesNotMatch(staleView, /\/private\/project/);
 assert.match(progressView([...events, makeEntry('assistant/live-chunk', {turn, step: 245}, at + 109_000)]), /正在接收模型输出/);
 assert.match(progressView([...events, makeEntry('compaction/start', {turn}, at + 109_000)]), /正在整理对话上下文/);
+const compacting = [...events, makeEntry('compaction/start', { turn, compactionId: 'a' }, at + 10_000)];
+assert.match(progressView(compacting), /不逐条显示摘要输出/);
+assert.doesNotMatch(progressView(compacting), /没收到新的进度|已完成上下文/);
+assert.match(progressView(compacting, true, at + 611_000), /超过 10 分钟/);
+const saved = [...compacting, makeEntry('compaction/summary', {
+  compactionId: 'a', usage: { outputTokens: 4773 }, summary: [{ text: 'private' }],
+}, at + 258_000)];
+const nextStep = [...saved, makeEntry('compaction/end', { turn, compactionId: 'a' }, at + 258_000),
+  makeEntry('step/start', { turn, step: 246 }, at + 258_000)];
+const afterSummary = progressView(nextStep, true, at + 259_000);
+assert.match(afterSummary, /第 246 步/);
+assert.match(afterSummary, /整理已完成，耗时 4 分 8 秒，输出 4773 token/);
+assert.doesNotMatch(afterSummary, /private|没收到新的进度|正在整理/);
+assert.match(progressView(nextStep, true, at + 350_000), /没收到新的进度/);
+const failed = progressView([...saved, makeEntry('compaction/end', {
+  turn, compactionId: 'a', error: { message: 'private' },
+}, at + 258_000)], true, at + 259_000);
+assert.match(failed, /整理未成功/);
+assert.doesNotMatch(failed, /4773|private/);
+assert.doesNotMatch(progressView([...compacting, makeEntry('turn/end', {
+  turn, reason: { kind: 'aborted' },
+}, at + 110_000)], false), /无需重复|整理已完成/);
 assert.match(progressView([...events, makeEntry('turn/end', {turn, reason:{kind:'error', error:{message:'Request timed out'}}}, at + 109_000)], false), /本轮失败\nRequest timed out/);
 assert.match(progressView([...events, makeEntry('turn/end', {turn, reason:{kind:'completed'}}, at + 109_000)], false), /本轮尚无文字结论/);
 assert.doesNotMatch(progressView([...events, makeEntry('turn/start', {turn:20}, at + 109_000)]), /编译失败|BadNewsView/);

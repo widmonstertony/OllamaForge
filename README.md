@@ -401,7 +401,11 @@ tests cannot make a test folder become the user's project.
 
 For a 128K Ollama or Sushi model, compaction starts around 105K tokens,
 reserves 8K of headroom and allows up to 8K for a summary. Strata keeps its
-85% threshold and 2K summary cap. Full summaries have 3–7 minutes
+85% threshold and 2K summary cap. The progress panel shows elapsed time during
+compaction and the output token count when available after completion.
+Recovery checks the source, range and original call of each pruned result.
+It counts content-only replacements once and blocks unverified results.
+Full summaries have 3–7 minutes
 to produce the first token, depending on context size. Text and reasoning
 deltas reset a three-minute idle timer. The overall deadline is ten minutes.
 If the local deadline expires below hard capacity, work continues. After

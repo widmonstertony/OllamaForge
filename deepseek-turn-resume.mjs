@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { isShellLoopWrapUp, requestShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
 import { atomicWrite } from './ollama-chatgpt-hybrid.mjs';
 import { monitoredStream, stallPolicy, STALL_CODE, ROUTER_CODE } from './deepseek-stall.mjs';
@@ -51,6 +52,25 @@ export function recoveryPlan(events, receipt) {
   return auditTurn(events, receipt, 0);
 }
 
+// The DSH pruner appends a price marker followed by a replacement result.
+// Only its content may differ. The original tool call still counts exactly once.
+function verifiedPrune(events, marker, replacement) {
+  const { shadowedRange, shadowedSeqs } = marker.data;
+  const seq = shadowedRange?.start;
+  if (!Number.isSafeInteger(seq) || seq < 0 || seq >= marker.seq || shadowedRange.end !== seq ||
+      !isDeepStrictEqual(shadowedSeqs, [seq]) || replacement?.type !== 'tool/result' ||
+      !isDeepStrictEqual(replacement.sourceEventSeqs, [seq]) ||
+      !isDeepStrictEqual(replacement.surfaceOp, { op: 'replace', startSeq: seq, endSeq: seq })) return false;
+  const original = events[seq];
+  if (original?.type !== 'tool/result' || original.seq !== seq) return false;
+  const message = original.data.message;
+  if (message?.role !== 'tool' || !message.id || !message.toolCallId || message.source?.kind !== 'tool' ||
+      message.source.callId !== message.toolCallId || !Array.isArray(message.content) ||
+      !Array.isArray(replacement.data?.message?.content)) return false;
+  return isDeepStrictEqual(replacement.data, { ...original.data,
+    message: { ...message, content: replacement.data.message.content } });
+}
+
 function auditTurn(events, receipt, priorNotices) {
   if (!receipt || !localProvider(receipt.provider) || !receipt.model ||
       !Number.isSafeInteger(receipt.count) || receipt.count < 1 || events.length < receipt.count) return;
@@ -68,7 +88,13 @@ function auditTurn(events, receipt, priorNotices) {
   if (!hasInterruptedTail(events, receipt, true)) return;
   const pending = new Map(), completed = [], jobs = new Set(), approvals = new Set();
   const requested = new Set();
-  for (const { type, data } of turn) {
+  for (let i = 0; i < turn.length; i++) {
+    const { type, data, surfaceOp } = turn[i];
+    if (type === 'compaction/prune') {
+      if (!verifiedPrune(prefix, turn[i], turn[i + 1])) return;
+      i++;
+      continue;
+    }
     if (type === 'llm/retry' && [STALL_CODE, ROUTER_CODE].includes(data.failure?.code)) return;
     if (type === 'turn/end' || type === 'model/selection' || type === 'agent-preset/selected') return;
     if (type === 'agent/inbox/spliced' && data.inserted?.some(m => m.source?.kind === 'user')) return;
@@ -79,7 +105,7 @@ function auditTurn(events, receipt, priorNotices) {
     }
     if (type === 'tool/result') {
       const id = data.message.toolCallId;
-      if (!pending.has(id) || data.message.isError || data.error) return;
+      if (surfaceOp?.op === 'replace' || !pending.has(id) || data.message.isError || data.error) return;
       completed.push(pending.get(id));
       pending.delete(id);
     }
