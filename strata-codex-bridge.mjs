@@ -20,8 +20,24 @@ function decode(body, encoding) {
 
 // Only the exact Strata model goes to Strata. Everything else retains Ollama's
 // existing cloud/local routing. Never send the user's cloud credentials to Strata.
-export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080', ollamaBase = 'http://127.0.0.1:11434' } = {}) {
+export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080', ollamaBase = 'http://127.0.0.1:11434', startOnDemand } = {}) {
   let lastContext = null;
+  let starting, validatedAt = 0;
+  const probe = async () => {
+    const response = await fetch(strataBase + '/health', { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('Strata not ready.');
+    return response.json();
+  };
+  async function healthCheck() {
+    if (starting) await starting;
+    try { return await probe(); }
+    catch (error) {
+      if (!startOnDemand || error.cause?.code !== 'ECONNREFUSED') throw error;
+      starting ??= startOnDemand().finally(() => { starting = null; });
+      await starting;
+      return probe();
+    }
+  }
   for (const base of [strataBase, ollamaBase]) {
     const url = new URL(base);
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw new Error('Upstreams must be loopback HTTP.');
@@ -52,12 +68,17 @@ export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080'
         lastContext = { at: new Date().toISOString(), before, after: describeContext(parsed), reasoningBudget: parsed.reasoning_budget_tokens ?? null };
         let health;
         try {
-          const response = await fetch(`${strataBase}/health`, { signal: AbortSignal.timeout(5000) });
-          health = await response.json();
+          health = await healthCheck();
+          if (res.destroyed) return;
         } catch {
           return json(503, { error: { message: 'Strata is not ready. Start the Codex IQ3_S 128K preset.', type: 'bridge_error' } });
         }
-        if (health.model !== STRATA_MODEL || health.max_context !== 131072) {
+        // A verified standby engine briefly advertises zero while weights load.
+        const loading = health.model === STRATA_MODEL && health.loaded === false &&
+          health.max_context === 0 && Date.now() - validatedAt < 600000;
+        if (health.model === STRATA_MODEL && health.max_context === 131072) validatedAt = Date.now();
+        else if (!loading) {
+          validatedAt = 0;
           return json(409, { error: { message: `Expected ${STRATA_MODEL} at 128K; the loaded runtime reports ${health.model ?? 'no model'} at ${health.max_context ?? 0}. Start the matching preset.`, type: 'model_mismatch' } });
         }
       }

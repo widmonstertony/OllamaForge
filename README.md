@@ -2,8 +2,11 @@
 
 [简体中文](README.zh-CN.md) | **English**
 
-Native Codex owns its cloud provider and complete, automatically updated model list.
-OllamaForge local setup never changes native config.toml, the cloud default, auth,
+**Optional unified picker on Windows and macOS:** [Enable the live desktop gateway](HYBRID.md)
+with `npm run hybrid:enable` after local setup. Silent login startup, cloud discovery and lazy local inference.
+
+By default native Codex owns its cloud provider and complete, automatically updated model list.
+The default OllamaForge local setup never changes native config.toml, the cloud default, auth,
 plugins, or running chats. Local models use a separate Codex CLI profile.
 The previous shared global provider/catalog design is retired: it bound cloud chats
 to a local provider and hid new native models after updates.

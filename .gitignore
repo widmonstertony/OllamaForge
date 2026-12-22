@@ -18,6 +18,12 @@
 !test-codex-local-context.mjs
 !test-hybrid-config.mjs
 !test-hybrid-gateway.mjs
+!desktop-hybrid.mjs
+!hybrid-startup.mjs
+!Hybrid-Startup.ps1
+!Run-HybridGateway.ps1
+!test-desktop-hybrid.mjs
+!HYBRID.md
 !test-codex-ollama-adapter.mjs
 !test-config.mjs
 !test-macos-cloud-shortcut.mjs

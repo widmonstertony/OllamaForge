@@ -12,10 +12,11 @@ import { adoptOllamaIntegration, connect } from './connect.mjs';
 const seen = [];
 let reportedModel = STRATA_MODEL;
 let reportedLoaded = true;
+let reportedContext = 131072;
 const mock = (route) => http.createServer(async (req, res) => {
   if (req.url === '/health') {
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ loaded: reportedLoaded, model: reportedModel, max_context: 131072 }));
+    res.end(JSON.stringify({ loaded: reportedLoaded, model: reportedModel, max_context: reportedContext }));
     return;
   }
   const chunks = [];
@@ -86,6 +87,13 @@ try {
   const standby = await fetch(`${base}/api/codex/v1/responses`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
   assert.equal(standby.status, 200, 'An idle-unloaded matching Strata server must be allowed to reload on request.');
   await standby.json();
+  for (const [context, expected] of [[0, 200], [65536, 409], [0, 409]]) {
+    reportedContext = context;
+    const retry = await fetch(base + '/api/codex/v1/responses', { method: 'POST', body: JSON.stringify(payload) });
+    assert.equal(retry.status, expected);
+    await retry.json();
+  }
+  reportedContext = 131072;
   reportedLoaded = true;
 
   const catalogPath = path.join(work, 'models.json');

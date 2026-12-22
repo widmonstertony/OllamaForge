@@ -22,6 +22,14 @@ do {
             & (Join-Path $PSScriptRoot 'Setup-Strata.ps1') -InfrastructureOnly
         }
         $strata = Get-Health 'http://127.0.0.1:8080/health'
+        # With the desktop gateway enabled, leave weights off until Codex or
+        # the Harness shortcut (-Once) actually asks for the saved preset.
+        if (-not $Once -and -not $strata -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.runtime\desktop-hybrid\local.json'))) {
+            if ($previousState -ne 'DEFERRED') { Write-State 'DEFERRED: Strata starts on the first local request.' }
+            $previousState = 'DEFERRED'
+            Start-Sleep -Seconds 30
+            continue
+        }
         if (-not $strata) {
             Write-State 'Starting the saved Strata preset.'
             & (Join-Path $PSScriptRoot 'Setup-Strata.ps1') -RuntimeOnly

@@ -48,7 +48,8 @@ internal static class StrataBackgroundHost
             ExtendedLimits limits = new ExtendedLimits();
             // Stop the supervisor with this host; detached services it starts
             // keep their independent official lifecycle when startup is disabled.
-            limits.Basic.Flags = 0x2000 | 0x1000; // KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK
+            // The desktop gateway is part of its task, not a detached model service.
+            limits.Basic.Flags = name == "Run-HybridGateway" ? 0x2000u : 0x3000u;
             if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(limits)))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             ProcessStartInfo info = new ProcessStartInfo {

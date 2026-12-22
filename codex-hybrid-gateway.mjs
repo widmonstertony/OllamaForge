@@ -85,6 +85,10 @@ export function createHybridGateway(options = {}) {
   });
   const localUrl = validatedUrl(options.localBaseUrl ?? 'http://127.0.0.1:11435/v1');
   const aliases = new Set(options.localModelAliases ?? [LOCAL_MODEL_ALIAS]);
+  const targets = new Map(Object.entries(options.localTargets ?? {}).map(([alias, target]) => {
+    if (!aliases.has(alias)) throw new Error('Local target requires an enabled alias.');
+    return [alias, { url: validatedUrl(target.url), model: target.model ?? alias }];
+  }));
   if (!aliases.size || [...aliases].some((alias) => typeof alias !== 'string' || !alias.trim())) throw new Error('Local model aliases must be explicit nonempty strings.');
   const localCatalogPath = options.localCatalogPath ?? path.join(configDir, 'local-qwen-metal-catalog.json');
   const cloudCachePath = options.cloudCachePath ?? path.join(configDir, 'models_cache.json');
@@ -137,12 +141,17 @@ export function createHybridGateway(options = {}) {
     if (scope.cancelled) upstream.destroy();
   }
 
-  function forward(req, res, scope, body, route, suffix) {
+  function forward(req, res, scope, body, route, suffix, target) {
     if (scope.cancelled) return;
     stats[route]++;
     const headers = cleanHeaders(req.headers, route === 'local');
+    if (target) {
+      // Flash Next accepts plain JSON; compressed cloud requests remain byte-exact.
+      delete headers['content-encoding'];
+      headers['content-type'] = 'application/json';
+    }
     if (body.length || ['POST', 'PUT', 'PATCH'].includes(req.method)) headers['content-length'] = String(body.length);
-    const upstream = makeRequest(targetUrl(route === 'local' ? localUrl : cloudUrl, suffix), {
+    const upstream = makeRequest(targetUrl(route === 'local' ? (target?.url ?? localUrl) : cloudUrl, suffix), {
       method: req.method, headers,
     }, (response) => {
       if (scope.cancelled || res.destroyed) { response.destroy(); return; }
@@ -240,7 +249,7 @@ export function createHybridGateway(options = {}) {
     const routePath = requestPath(req.url);
     if (!routePath) { sendError(res, 400, 'invalid_path', 'Invalid request path.'); req.resume(); return; }
     if (req.method === 'GET' && routePath.pathname === '/health') {
-      const body = Buffer.from(JSON.stringify({ status: 'ok', catalog: catalogState, requests: { ...stats },
+      const body = Buffer.from(JSON.stringify({ status: 'ok', instance: options.instance, catalog: catalogState, requests: { ...stats },
         localRuntime: localRuntime?.getStatus() }));
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length });
       res.end(body);
@@ -267,13 +276,21 @@ export function createHybridGateway(options = {}) {
     });
     req.once('end', () => {
       if (rejected || scope.cancelled) return;
-      const body = Buffer.concat(chunks);
+      let body = Buffer.concat(chunks);
+      let target;
       let route = 'cloud';
       if (req.method === 'POST' && /^\/responses(?:\/|$)/.test(routePath.pathname)) {
         try {
           const decoded = decodeBody(body, req.headers['content-encoding'], maxRequestBytes);
           const parsed = JSON.parse(decoded.toString('utf8'));
-          if (aliases.has(parsed.model)) route = 'local';
+          if (aliases.has(parsed.model)) {
+            route = 'local';
+            target = targets.get(parsed.model);
+            if (target) body = Buffer.from(JSON.stringify({ ...parsed, model: target.model }));
+          } else if (options.isReservedLocal?.(parsed.model)) {
+            sendError(res, 404, 'local_model_unavailable', 'Refresh the local model list before using this model.');
+            return;
+          }
         } catch {
           sendError(res, 400, 'invalid_request', 'Responses request could not be decoded.');
           return;
@@ -285,7 +302,7 @@ export function createHybridGateway(options = {}) {
         void (async () => {
           try {
             await localRuntime.ensureReady({ signal: scope.abortController.signal });
-            if (!scope.done && !scope.cancelled) forward(req, res, scope, body, route, routePath.suffix);
+            if (!scope.done && !scope.cancelled) forward(req, res, scope, body, route, routePath.suffix, target);
           } catch {
             if (scope.cancelled) return;
             stats.upstreamErrors++;
@@ -293,7 +310,7 @@ export function createHybridGateway(options = {}) {
           }
         })();
       } else {
-        try { forward(req, res, scope, body, route, routePath.suffix); }
+        try { forward(req, res, scope, body, route, routePath.suffix, target); }
         catch { sendError(res, 502, 'upstream_error', 'Endpoint could not be reached.'); }
       }
     });
