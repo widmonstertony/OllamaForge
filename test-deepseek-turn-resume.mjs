@@ -169,6 +169,12 @@ async function checkPrematureStop() {
   for (const text of [
     '找到了两个文件。接下来我会检查输出文件。', '我继续读取第二份报告。', '让我核对实际结果。',
     'The first file exists. Let me inspect the second file.', 'Next, I’ll verify the output.',
+    '黑屏 + Oct 能玩 = 启动早期挂死。查 memnop 钩子与 Oct 版差异：',
+    '执行：完整恢复 Oct 可玩配方（c8 原始 main + 原版 magicx + Oct diag）：',
+    'main 字节与 Oct 一致仍被踢 → 逐个剥离非 Oct 组件。第一步移除 memnop26（新 shim，可能 v17 钩子干扰游戏启动）：',
+    '手表从设备列表里消失了。检查后台安装进程并排查连接：',
+    '查 `BQCore.m` 差异：', 'frida-server 在设备上！检查是否运行：',
+    'Checking the logs:', 'Fixing the packer:',
   ]) assert(promisesAction(text), text);
   for (const text of [
     '全部完成。接下来我会检查其他内容。', '我检查了输出文件。', '我先检查了报告。', '我验证过了。',
@@ -177,6 +183,8 @@ async function checkPrematureStop() {
     'Done. Let me check the logs.', 'Let me know if you need help.', 'I can check the output.',
     'Would you like me to continue?', 'I will check this later.', 'All tests passed. I will check the logs.',
     'Here is an example.\n> Let me check the file.', 'I checked the file.', 'I will check it if requested.',
+    '原因如下：', '状态说明：', '检查结果：', '排查结论：', '排查已完成：', '是否需要我检查输出文件：',
+    '检查输出文件。\n补充说明：', '```bash\ncheck logs\n```',
   ]) assert(!promisesAction(text), text);
 
   const build = (change = () => {}) => {
@@ -273,5 +281,61 @@ async function checkPrematureStop() {
   assert(build(readFirst).run('read', { file_path: './input.txt' }));
   assert.equal(build(readFirst).run('write', { file_path: 'output.txt' }), undefined);
   assert.equal(build(readFirst).run('bash', { command: 'echo test' }), undefined);
+
+  // A premature one-sentence stop on step 1 (before any tool has run) still resumes once,
+  // refuses to loop on step 2 if no tool ran, and resumes again only after real tool progress.
+  const step1Log = [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, type: 'step/start', data: { turn: 1, step: 1 } },
+    { seq: 2, type: 'user/message', data: { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: '黑屏了，查原因' }] } },
+    { seq: 3, type: 'request/header', data: { header: { config: route } } },
+    { seq: 4, type: 'assistant/message', data: {
+      turn: 1, step: 1, message: { content: [{ type: 'text', text: '黑屏 + Oct 能玩 = 启动早期挂死。查 memnop 钩子与 Oct 版差异：' }],
+        source: { kind: 'model', ...route, replayState: { response: { stopReason: 'stop' } } } },
+      stream: [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: 'stop' } } }],
+    } },
+    { seq: 5, type: 'step/end', data: { turn: 1, step: 1 } },
+  ];
+  const step1Session = { id, header: { cwd: dir }, snapshotEvents: () => step1Log };
+  const step1Notices = [], step1Hooks = {};
+  const step1Agent = { session: step1Session, status: 'running', options: { ...route }, inbox: {}, inject: msg => step1Notices.push(msg) };
+  let step1Guard;
+  installResume({ on: (key, fn) => { step1Hooks[key] = fn; }, provide() {},
+    tools: { guard(fn) { step1Guard = fn; } }, agents: { get: () => step1Agent } }, dir, false);
+  const step1Stop = () => step1Hooks['agent/turn-stopping']({ agent: step1Agent, turn: 1, signal: new AbortController().signal });
+  step1Stop();
+  assert.equal(step1Notices.length, 1);
+  // Fruitless step 2 without a tool call must NOT loop.
+  const step1NoProgress = structuredClone(step1Log);
+  step1NoProgress.push(
+    { seq: 6, type: 'step/start', data: { turn: 1, step: 2 } },
+    { seq: 7, type: 'user/message', data: { source: { kind: 'ollamaforge-stop-continuation' } } },
+    { seq: 8, type: 'assistant/message', data: { ...step1Log[4].data, step: 2 } },
+    { seq: 9, type: 'step/end', data: { turn: 1, step: 2 } },
+  );
+  step1Session.snapshotEvents = () => step1NoProgress;
+  step1Stop();
+  assert.equal(step1Notices.length, 1);
+  // Real tool progress on step 2 permits a second continuation on step 3 and deduplicates step 2's call.
+  step1Session.snapshotEvents = () => step1Log;
+  assert.equal(step1Guard({ agent: step1Agent, name: 'read', arguments: { file_path: 'memnop.c' } }), undefined);
+  step1Log.push(
+    { seq: 6, type: 'step/start', data: { turn: 1, step: 2 } },
+    { seq: 7, type: 'user/message', data: { source: { kind: 'ollamaforge-stop-continuation' } } },
+    { seq: 8, type: 'assistant/message', data: { turn: 1, step: 2, message: { content: [{ type: 'tool-call', id: 's2' }] } } },
+    { seq: 9, type: 'tool/call', data: { name: 'read', arguments: { file_path: 'memnop.c' }, step: 2, callId: 's2' } },
+    { seq: 10, type: 'tool/result', data: { step: 2, message: { toolCallId: 's2', isError: false } } },
+    { seq: 11, type: 'step/end', data: { turn: 1, step: 2 } },
+    { seq: 12, type: 'step/start', data: { turn: 1, step: 3 } },
+    { seq: 13, type: 'assistant/message', data: {
+      turn: 1, step: 3, message: { content: [{ type: 'text', text: '执行：完整恢复 Oct 可玩配方（c8 原始 main + 原版 magicx + Oct diag）：' }],
+        source: { kind: 'model', ...route, replayState: { response: { stopReason: 'stop' } } } },
+      stream: [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: 'stop' } } }],
+    } },
+    { seq: 14, type: 'step/end', data: { turn: 1, step: 3 } },
+  );
+  step1Stop();
+  assert.equal(step1Notices.length, 2);
+  assert.match(step1Guard({ agent: step1Agent, name: 'read', arguments: { file_path: './memnop.c' } }), /已完成/);
   console.log('PASS: Local stop intent, multi-step tools, cancellation, deduplication, bounded progress and loop limits.');
 }

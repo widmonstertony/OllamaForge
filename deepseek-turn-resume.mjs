@@ -155,18 +155,36 @@ export function replayGuard(completed, cwd) {
 // last sentence naming an immediate action, not just a future tense verb.
 export function promisesAction(text) {
   const reply = typeof text === 'string' && text.trim();
-  if (!reply || reply.length > 420 || /[?？`“”"「」『』]|(?:^|\n)\s*(?:>|[-*#]|\d+[.)])/.test(reply)) return false;
-  if (/如果|如需|若|可以|建议|是否|确认后|等你|需要你|请你|授权|批准|稍后|下次|以后|完成|结束|无需|不用|不再|已解决|已修复|已通过|阻塞|无法|示例|例如|总结|全部通过|搞定|已验证|之后再|所有测试通过|明天|将来|另行|可选/.test(reply)) return false;
+  if (!reply || reply.length > 420 || /[?？“”"「」『』]|```|(?:^|\n)\s*(?:>|[-*#]|\d+[.)])/.test(reply)) return false;
+  if (/如果|如需|若|可以|建议|是否(?:需要|继续|要|同意|确认|允许|执行)|确认后|等你|需要你|请你|授权|批准|稍后|下次|以后|完成|结束|无需|不用|不再|已解决|已修复|已通过|阻塞|无法|示例|例如|总结|全部通过|搞定|已验证|之后再|所有测试通过|明天|将来|另行|可选/.test(reply)) return false;
   if (/\b(?:if|unless|once|after you|when|could|should|would|can|may|might|later|tomorrow|optional|recommend|suggest|example|summary|done|completed?|finished|fixed|passed|resolved|blocked|unable|need your|permission|approval|confirm|waiting|please|all set|successfully|as needed|in the future)\b/i.test(reply)) return false;
-  const last = reply.replace(/[.!。！]+$/, '').split(/(?:[。！\n]|[.!]\s+)/).at(-1).trim();
-  const zh = /^(?:(?:接下来|下一步|现在|然后|下面)[，, ]*)?(?:让我|我(?:会|将|要|来|接下来|现在|马上|先|再|继续|还要))(?:接下来|现在|马上|先|再|继续|来|进一步|将继续){0,2}/;
+  const colon = !reply.includes('\n') && /[：:]$/.test(reply);
+  const last = reply.replace(/[.!。！：:]+$/, '').split(/(?:[。！\n]|[.!]\s+)/).at(-1).trim();
+  const zhVerbs = '检查|查看|查|看|读取|读|查找|搜索|搜|核对|验证|测试|测|运行|跑|执行|对比|比较|分析|排查|定位|诊断|修复|修|修改|更新|编辑|写入|写|创建|补充|整理|确认|移除|删除|删|恢复|还原|复刻|重装|部署|构建|编译|安装|卸载|启动|重启|拉取|拉|抓取|抓|收集|获取|取|剥离|清理|替换|重签|打包|重试|打补丁|切换|注入|杀掉|轮询|触发|尝试|截图|截屏|刷新|重建|重注册|补上|换成';
+  const zhAction = new RegExp(`^(?:${zhVerbs})(?!了|过|完|好|的|不|到|结果|结论|报告|方案|计划|说明|摘要|汇总|清单|原因|进展|如下).{1,160}$`, 'u');
+  const zhDone = /(?:了|过|完毕|如下)$/;
+  const zh = /^(?:(?:接下来|下一步|现在|然后|下面)[，, ]*)?(?:让我|我(?:会|将|要|来|接下来|现在|马上|先|再|继续|还要|直接))(?:接下来|现在|马上|立刻|先|再|继续|来|直接|进一步|将继续|帮你|去){0,3}/;
   const en = /^(?:(?:next|now|then)[, ]+)?(?:let me|i['’]ll|i will|i am going to|i['’]m going to) (?:(?:now|first|also|then|continue to|go ahead and) )?/i;
   if (zh.test(last)) {
     const action = last.replace(zh, '');
-    return /^(?:检查|查看|读取|查找|搜索|核对|验证|测试|运行|执行|对比|比较|分析|排查|修复|修改|更新|编辑|写入|创建|补充|整理|确认)(?!了|过|完|好|的).{1,160}$/u.test(action)
-      && !/(?:了|过|完毕)$/.test(action);
+    return zhAction.test(action) && !zhDone.test(action);
   }
-  return en.test(last) && /^(?:check|inspect|read|look at|search|find|verify|test|run|compare|review|capture|analyze|trace|fix|edit|update|write|create|add|open|examine) .{1,180}$/i.test(last.replace(en, ''));
+  if (en.test(last)) {
+    return /^(?:check|inspect|read|look at|search|find|verify|test|run|compare|review|capture|analyze|trace|fix|edit|update|write|create|add|open|examine|remove|restore|deploy|build|install|launch|restart|execute|retry|re-?test|pull|fetch|grab|collect|strip|clean|replace|resign|pack|patch|switch|kill|poll) .{1,180}$/i.test(last.replace(en, ''));
+  }
+  if (!colon) return false;
+  // A single-line reply ending in a dangling colon is a truncated tool-call preamble
+  // when its trailing clause names an immediate action rather than a static heading.
+  const zhLead = /^(?:(?:第[一二三四五六七八九十\d]+步|下一步|接下来|现在|然后|下面|先|再|继续|立刻|马上|直接|同时|重新|完整|逐个|精确|先试|尝试)[，, ]*){0,3}/;
+  const stripped = reply.replace(/（[^）]*）|\([^)]*\)/g, '').replace(/[.!。！：:]+$/, '').split(/(?:[。！\n]|[.!]\s+)/).at(-1).trim();
+  const candidates = [last, last.split(/(?:→|——|—)\s*/).at(-1).trim(), stripped, stripped.split(/(?:→|——|—|[，,])\s*/).at(-1).trim()];
+  return candidates.some(clause => {
+    if (!clause || zhDone.test(clause)) return false;
+    const tail = clause.replace(zhLead, '');
+    if (zhAction.test(tail) && !zhDone.test(tail)) return true;
+    if (/^(?:用|把|将|从|在|对|给).{1,80}(?:查|检查|看|读|搜|验证|测试|运行|执行|修复|修改|更新|写入|移除|删除|恢复|部署|构建|编译|安装|启动|重启|拉|抓|清理|替换|重签|打包|重试|排查|定位|刷新|重建|重注册)/.test(tail)) return true;
+    return /^(?:(?:re-?)?(?:check|inspect|read|search|find|verify|test|run|compare|review|capture|analyze|trace|fix|edit|update|write|create|add|open|examine|remove|restore|deploy|build|install|launch|restart|execute|retry|pull|fetch|grab|collect|clean|replace|patch|kill|poll)(?:ing)?)\b.{0,180}$/i.test(clause);
+  });
 }
 
 // A live stop still has the original agent, permissions, tools and cancellation
@@ -245,7 +263,8 @@ function prematureStop(events, turn, cwd, current) {
   const receipt = { turn, step, count: index, provider, model, requestId: input.source.rpcId };
   if (current && (current.requestId !== receipt.requestId || current.provider !== provider || current.model !== model)) return;
   const completed = auditTurn(events.slice(0, index), receipt, current?.nudges ?? 0);
-  if (!completed?.length || completed.at(-1).step !== step - 1) return;
+  if (!completed) return;
+  if (step > 1 && (!completed.length || completed.at(-1).step !== step - 1)) return;
   const state = current ?? continuation(receipt, completed, cwd);
   state.nudges++;
   state.lastNotice = step;

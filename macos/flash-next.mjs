@@ -26,7 +26,7 @@ export function serverArgs(home) {
     '--mtp', '--kv-quant', '8', '--mtp-head-kv-quant', '--qwen-gdn', '16',
     '--max-concurrent', '1', '--timeout', '1200', '--gpu-warm-secs', '0',
     '--prefix-cache-disk', '6GB', '--log-file', 'off', '--memory-budget-gb', '43',
-    '--prefill-chunk-max', '2048', '--no-vision', '--no-prevent-sleep', '--no-update-check'];
+    '--prefill-chunk-max', '2048', '--preserve-thinking', 'off', '--no-vision', '--no-prevent-sleep', '--no-update-check'];
 }
 
 async function get(url, timeout = 3000) {

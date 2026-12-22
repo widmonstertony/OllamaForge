@@ -13,6 +13,7 @@ const args = serverArgs(os.homedir());
 for (const [flag, value] of Object.entries({
   '--host': '127.0.0.1', '--ctx-size': '131072', '--prefix-cache-disk': '6GB',
   '--kv-quant': '8', '--memory-budget-gb': '43', '--port': '11442',
+  '--preserve-thinking': 'off',
 })) assert.equal(args[args.indexOf(flag) + 1], value);
 assert.ok(args.includes('--mtp') && args.includes('--mtp-head-kv-quant'));
 const flash = spec.selector.id;
