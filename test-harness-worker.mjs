@@ -102,37 +102,69 @@ try {
   await router.shutdown();
 }
 assert(children.every(c => c.exitCode !== null || c.signalCode !== null));
-// Also verify the real forward() transport cleans up mid-stream aborts without deadlocking the queue.
-const realChildren = [];
-const realWorker = harnessWorker(config, {
-  command: (_, m, port) => ({ binary: process.execPath, args: ['-e', fixture, m, String(port)] }),
-  verify: async child => { realChildren.push(child); return true; },
-  graceMs: 80, readyMs: 5000,
-});
-const realRouter = createRouter(new Set([flash]), stock, undefined, 30_000, realWorker, async () => []);
-realRouter.listen(0, '127.0.0.1');
-await once(realRouter, 'listening');
-const realBase = 'http://127.0.0.1:' + realRouter.address().port;
-try {
-  const stop = new AbortController();
-  const res = await fetch(realBase + '/v1/responses', {
-    method: 'POST', body: JSON.stringify({ model: flash, mode: 'stall' }),
-    headers: { 'x-ollamaforge-harness': randomUUID() }, signal: stop.signal,
+// Also verify the real forward() transport cleans up mid-stream aborts without deadlocking the queue,
+// including close-delimited SSE responses (HTTP/1.1 Connection: close without Transfer-Encoding, as used by Sushi).
+const closeDelimitedFixture = `
+const net = require('node:net');
+const [model,port] = process.argv.slice(1);
+process.on('SIGTERM', () => {});
+net.createServer(sock => {
+  let buf = Buffer.alloc(0);
+  sock.on('data', chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    const sep = buf.indexOf('\\r\\n\\r\\n');
+    if (sep === -1) return;
+    const head = buf.slice(0, sep).toString();
+    if (head.startsWith('GET ')) {
+      const body = JSON.stringify({ data: [{ id: model }] });
+      sock.end('HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + Buffer.byteLength(body) + '\\r\\nConnection: close\\r\\n\\r\\n' + body);
+      return;
+    }
+    const m = /content-length:\\s*(\\d+)/i.exec(head);
+    const cl = m ? Number(m[1]) : 0;
+    if (buf.length < sep + 4 + cl) return;
+    const { mode } = JSON.parse(buf.slice(sep + 4, sep + 4 + cl).toString());
+    sock.write('HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\nConnection: close\\r\\n\\r\\n');
+    if (mode === 'stall') { sock.write('data: partial\\n\\n'); return; }
+    sock.end('data: ' + process.pid + '\\n\\n');
   });
-  const reader = res.body.getReader();
-  assert.equal(new TextDecoder().decode((await reader.read()).value), 'partial');
-  stop.abort();
-  const next = await fetch(realBase + '/v1/responses', {
-    method: 'POST', body: JSON.stringify({ model: flash, mode: 'ok' }),
-    headers: { 'x-ollamaforge-harness': randomUUID() },
+  sock.on('error', () => {});
+}).listen(Number(port), '127.0.0.1');`;
+for (const [label, script] of [['chunked', fixture], ['close-delimited', closeDelimitedFixture]]) {
+  const realChildren = [];
+  const realWorker = harnessWorker(config, {
+    command: (_, m, port) => ({ binary: process.execPath, args: ['-e', script, m, String(port)] }),
+    verify: async child => { realChildren.push(child); return true; },
+    graceMs: 80, readyMs: 5000,
   });
-  assert.equal(Number(await next.text()), realChildren.at(-1).pid);
-  const status = await (await fetch(realBase + '/health')).json();
-  assert.equal(status.active, 0);
-  assert.equal(status.harness.retirements, 1);
-} finally {
-  realRouter.closeAllConnections();
-  await realRouter.shutdown();
+  const realRouter = createRouter(new Set([flash]), stock, undefined, 30_000, realWorker, async () => []);
+  realRouter.listen(0, '127.0.0.1');
+  await once(realRouter, 'listening');
+  const realBase = 'http://127.0.0.1:' + realRouter.address().port;
+  try {
+    const stop = new AbortController();
+    const res = await fetch(realBase + '/v1/responses', {
+      method: 'POST', body: JSON.stringify({ model: flash, mode: 'stall' }),
+      headers: { 'x-ollamaforge-harness': randomUUID() }, signal: stop.signal,
+    });
+    const reader = res.body.getReader();
+    assert(new TextDecoder().decode((await reader.read()).value).includes('partial'), `${label}: expected partial chunk`);
+    const before = realChildren.at(-1);
+    stop.abort();
+    const next = await fetch(realBase + '/v1/responses', {
+      method: 'POST', body: JSON.stringify({ model: flash, mode: 'ok' }),
+      headers: { 'x-ollamaforge-harness': randomUUID() },
+    });
+    const body = (await next.text()).replace(/^data:\s*|\s+$/g, '');
+    assert.equal(Number(body), realChildren.at(-1).pid, `${label}: expected fresh worker`);
+    assert.notEqual(realChildren.at(-1).pid, before.pid, `${label}: expected previous worker retired`);
+    const status = await (await fetch(realBase + '/health')).json();
+    assert.equal(status.active, 0, `${label}: expected active=0`);
+    assert.equal(status.harness.retirements, 1, `${label}: expected retirements=1`);
+  } finally {
+    realRouter.closeAllConnections();
+    await realRouter.shutdown();
+  }
+  assert(realChildren.every(c => c.exitCode !== null || c.signalCode !== null), `${label}: worker leaked`);
 }
-assert(realChildren.every(c => c.exitCode !== null || c.signalCode !== null));
 console.log('PASS: Only abandoned private workers restart, queued cancellations and shared services stay isolated.');

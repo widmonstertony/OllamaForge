@@ -109,6 +109,7 @@ export function catalogServer(file) {
 async function forward(url, body, res, signal) {
   // Never relay client credentials or follow redirects. Stream long prefills and tool events.
   signal?.throwIfAborted?.();
+  let call;
   const upstream = await new Promise((resolve, reject) => {
     let settled = false;
     const done = (fn, value) => {
@@ -126,8 +127,12 @@ async function forward(url, body, res, signal) {
       call.destroy(reason);
       done(reject, reason);
     };
-    const call = http.request(url, {
-      method: 'POST', agent: false, signal, headers: { 'content-type': 'application/json', 'content-length': body.length,
+    // Do not attach signal to http.request: on close-delimited SSE responses (e.g. Sushi's
+    // Connection: close without Transfer-Encoding), destroying the client request socket
+    // before pipeline() runs marks upstream complete/ended without emitting 'close', leaving
+    // pipeline() hung forever. Abort the response stream explicitly during phase 2 instead.
+    call = http.request(url, {
+      method: 'POST', agent: false, headers: { 'content-type': 'application/json', 'content-length': body.length,
         accept: 'text/event-stream, application/json' },
     }, response => done(resolve, response));
     call.setTimeout(1500000, () => call.destroy(new Error('Local request timed out')));
@@ -136,16 +141,29 @@ async function forward(url, body, res, signal) {
     signal?.addEventListener('abort', onAbort, { once: true });
     call.end(body);
   });
+  const onCallError = error => {
+    if (!upstream.destroyed) upstream.destroy(error);
+  };
+  const onStreamAbort = () => {
+    const reason = signal.reason instanceof Error ? signal.reason : new Error('Client aborted');
+    if (!upstream.destroyed) upstream.destroy(reason);
+    if (!call.destroyed) call.destroy();
+  };
+  call.on('error', onCallError);
+  signal?.addEventListener('abort', onStreamAbort, { once: true });
   try {
     if (res.destroyed || signal?.aborted) {
-      upstream.destroy();
+      onStreamAbort();
       throw signal?.reason ?? new Error('Client closed before response');
     }
     res.writeHead(upstream.statusCode, { 'content-type': upstream.headers['content-type'] || 'application/json',
       'cache-control': 'no-store' });
     await pipeline(upstream, res, signal ? { signal } : {});
   } finally {
+    signal?.removeEventListener('abort', onStreamAbort);
+    call.off('error', onCallError);
     if (!upstream.destroyed && !upstream.readableEnded) upstream.destroy();
+    if (!call.destroyed) call.destroy();
   }
 }
 
@@ -211,7 +229,9 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
     const requestId = req.headers['x-ollamaforge-harness'];
     const controller = new AbortController();
     const signal = controller.signal;
-    res.once('close', () => controller.abort());
+    res.once('close', () => {
+      if (!res.writableFinished) controller.abort();
+    });
     if (req.method === 'GET' && route === '/health') {
       // A running generation and its queue do not depend on the parser.
       // Their own Harness probes must not abort a healthy long prefill.
