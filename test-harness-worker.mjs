@@ -70,7 +70,9 @@ try {
   assert.equal((await health(randomUUID())).queued, false);
   queued.abort();
   await assert.rejects(cancelled, { name: 'AbortError' });
-  await delay(40);
+  for (let i = 0; i < 50 && (await health(id)).active !== 1; ++i) await delay(10);
+  assert.equal((await health(id)).queued, false);
+  assert.equal((await health(id)).active, 1);
   assert.equal(children.length, 0);
   unblock();
   assert.equal(await (await codex).text(), 'shared');
@@ -100,4 +102,37 @@ try {
   await router.shutdown();
 }
 assert(children.every(c => c.exitCode !== null || c.signalCode !== null));
+// Also verify the real forward() transport cleans up mid-stream aborts without deadlocking the queue.
+const realChildren = [];
+const realWorker = harnessWorker(config, {
+  command: (_, m, port) => ({ binary: process.execPath, args: ['-e', fixture, m, String(port)] }),
+  verify: async child => { realChildren.push(child); return true; },
+  graceMs: 80, readyMs: 5000,
+});
+const realRouter = createRouter(new Set([flash]), stock, undefined, 30_000, realWorker, async () => []);
+realRouter.listen(0, '127.0.0.1');
+await once(realRouter, 'listening');
+const realBase = 'http://127.0.0.1:' + realRouter.address().port;
+try {
+  const stop = new AbortController();
+  const res = await fetch(realBase + '/v1/responses', {
+    method: 'POST', body: JSON.stringify({ model: flash, mode: 'stall' }),
+    headers: { 'x-ollamaforge-harness': randomUUID() }, signal: stop.signal,
+  });
+  const reader = res.body.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), 'partial');
+  stop.abort();
+  const next = await fetch(realBase + '/v1/responses', {
+    method: 'POST', body: JSON.stringify({ model: flash, mode: 'ok' }),
+    headers: { 'x-ollamaforge-harness': randomUUID() },
+  });
+  assert.equal(Number(await next.text()), realChildren.at(-1).pid);
+  const status = await (await fetch(realBase + '/health')).json();
+  assert.equal(status.active, 0);
+  assert.equal(status.harness.retirements, 1);
+} finally {
+  realRouter.closeAllConnections();
+  await realRouter.shutdown();
+}
+assert(realChildren.every(c => c.exitCode !== null || c.signalCode !== null));
 console.log('PASS: Only abandoned private workers restart, queued cancellations and shared services stay isolated.');

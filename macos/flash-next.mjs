@@ -108,18 +108,45 @@ export function catalogServer(file) {
 
 async function forward(url, body, res, signal) {
   // Never relay client credentials or follow redirects. Stream long prefills and tool events.
+  signal?.throwIfAborted?.();
   const upstream = await new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      call.off('error', onError);
+      call.off('close', onClose);
+      fn(value);
+    };
+    const onError = error => done(reject, error);
+    const onClose = () => done(reject, new Error('Local upstream closed before response'));
+    const onAbort = () => {
+      const reason = signal.reason instanceof Error ? signal.reason : new Error('Client aborted');
+      call.destroy(reason);
+      done(reject, reason);
+    };
     const call = http.request(url, {
-      method: 'POST', signal, headers: { 'content-type': 'application/json', 'content-length': body.length,
+      method: 'POST', agent: false, signal, headers: { 'content-type': 'application/json', 'content-length': body.length,
         accept: 'text/event-stream, application/json' },
-    }, resolve);
+    }, response => done(resolve, response));
     call.setTimeout(1500000, () => call.destroy(new Error('Local request timed out')));
-    call.on('error', reject);
+    call.on('error', onError);
+    call.once('close', onClose);
+    signal?.addEventListener('abort', onAbort, { once: true });
     call.end(body);
   });
-  res.writeHead(upstream.statusCode, { 'content-type': upstream.headers['content-type'] || 'application/json',
-    'cache-control': 'no-store' });
-  await pipeline(upstream, res);
+  try {
+    if (res.destroyed || signal?.aborted) {
+      upstream.destroy();
+      throw signal?.reason ?? new Error('Client closed before response');
+    }
+    res.writeHead(upstream.statusCode, { 'content-type': upstream.headers['content-type'] || 'application/json',
+      'cache-control': 'no-store' });
+    await pipeline(upstream, res, signal ? { signal } : {});
+  } finally {
+    if (!upstream.destroyed && !upstream.readableEnded) upstream.destroy();
+  }
 }
 
 async function systemModels() {
@@ -151,10 +178,29 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
   const waiting = new Set();
   let dispatched;
   let idle, unloading = false, active = 0, pending = Promise.resolve();
-  function enqueue(fn) {
-    const task = pending.then(fn);
+  function enqueue(fn, signal) {
+    let started = false;
+    const task = pending.then(() => {
+      if (signal?.aborted) return;
+      started = true;
+      return fn();
+    });
     pending = task.catch(() => {});
-    return task;
+    if (!signal) return task;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (cb, value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        cb(value);
+      };
+      // Release cancelled queued requests immediately; once running, wait for cleanup.
+      const onAbort = () => { if (!started) finish(resolve); };
+      if (signal.aborted) return finish(resolve);
+      signal.addEventListener('abort', onAbort, { once: true });
+      task.then(v => finish(resolve, v), e => finish(reject, e));
+    });
   }
   async function serve(req, res) {
     const port = req.socket.localPort;
@@ -193,13 +239,16 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
     }
     const request = { route, body: Buffer.concat(parts) };
     const privateRequest = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(requestId);
-    if (privateRequest) waiting.add(requestId);
+    if (privateRequest) {
+      waiting.add(requestId);
+      signal.addEventListener('abort', () => waiting.delete(requestId), { once: true });
+    }
     active++;
     clearTimeout(idle);
     try {
       await enqueue(async () => {
         waiting.delete(requestId);
-        if (res.destroyed) return;
+        if (res.destroyed || signal.aborted) return;
         const plan = routing ? await routing.prepare(request, signal) : prepareRequest(managed, request);
         if (res.destroyed || signal.aborted) return;
         if (plan.status) return json(res, plan.status, { error: plan.error });
@@ -208,10 +257,10 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
         if (privateRequest) dispatched = requestId;
         if (!privateRequest) {
           await worker.stop();
-          if (res.destroyed) return;
+          if (res.destroyed || signal.aborted) return;
           if (isFlash) await runner.start();
           else await runner.stop();
-          if (!res.destroyed) await send((isFlash ? sushi : ollama) + route, body, res, signal);
+          if (!res.destroyed && !signal.aborted) await send((isFlash ? sushi : ollama) + route, body, res, signal);
           return;
         }
         // This branch never unloads a model from the system Ollama daemon.
@@ -219,25 +268,25 @@ export function createRouter(managed, runner = sushiRunner(managed), send = forw
         // without acquiring any right to restart the daemon.
         if (runner.loaded()) await runner.stop();
         const loaded = await sharedModels();
-        if (res.destroyed) return;
+        if (res.destroyed || signal.aborted) return;
         if (loaded.length) {
           await worker.stop();
           if (!isFlash && loaded.some(m => m.name === model)) {
-            if (!res.destroyed) await send(ollama + route, body, res, signal);
+            if (!res.destroyed && !signal.aborted) await send(ollama + route, body, res, signal);
             return;
           }
           return json(res, 409, { error: { message: 'Shared Ollama is busy. Its models were left untouched.' } });
         }
         const url = await worker.start(model, signal);
         try {
-          if (!res.destroyed) await send(url + route, body, res, signal);
+          if (!res.destroyed && !signal.aborted) await send(url + route, body, res, signal);
         } finally {
           // An abandoned inference must not block the next queue entry. A
           // normal response also emits 'close', so check whether the complete response was sent.
           // No request is replayed here. Only Harness can authorize a retry.
           if (!res.writableEnded || res.statusCode >= 500) await worker.stop(true);
         }
-      });
+      }, signal);
     } finally {
       if (dispatched === requestId) dispatched = undefined;
       waiting.delete(requestId);
