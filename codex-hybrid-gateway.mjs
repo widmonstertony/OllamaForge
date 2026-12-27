@@ -232,7 +232,14 @@ export function createHybridGateway(options = {}) {
     }
     const local = readCatalog(localCatalogPath, aliases);
     const cloudModels = latestCloud.catalog.models.filter((model) => !aliases.has(model?.slug));
-    const merged = { ...latestCloud.catalog, models: [...cloudModels, ...(local?.catalog.models ?? [])] };
+    // Codex sorts by ascending priority and marks the first entry as its default.
+    // The standalone local catalog uses negative priorities. In the combined
+    // picker keep the live account's default and append locals in discovery order.
+    const lastPriority = cloudModels.reduce((max, m) =>
+      Number.isSafeInteger(m?.priority) ? Math.max(max, m.priority) : max, 0);
+    const localModels = (local?.catalog.models ?? []).map((model, index) =>
+      ({ ...model, priority: lastPriority + 1 + index }));
+    const merged = { ...latestCloud.catalog, models: [...cloudModels, ...localModels] };
     const body = Buffer.from(JSON.stringify(merged));
     const etag = `W/"hybrid-${crypto.createHash('sha256').update(body).digest('hex')}"`;
     catalogState = { source, stale: source !== 'live', lastCloudFetchAt: latestCloud.fetchedAt };

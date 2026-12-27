@@ -19,6 +19,12 @@ privacy-protected Downloads/Desktop or removable media).
    and login item, not chats, models or unrelated configuration. Disable and
    re-enable after changing local models or before moving the checkout or Node.
 
+On each catalog refresh, the gateway preserves the official entries and their
+priorities, then assigns local models priorities after the last cloud priority.
+It does not pin a particular GPT version or change your saved model choice.
+If the gateway was already enabled before pulling this fix, sign out of your
+OS session and back in to reload the gateway, then reopen Codex.
+
 The gateway adds a marked openai_base_url line only after checking its own
 instance. No static cloud catalog or conversation migration. It refuses existing
 custom providers, catalog files and base URLs. Keep the same user account and
@@ -54,6 +60,9 @@ npm run hybrid:enable
 ```
 
 等当前任务结束后，正常退出再打开 Codex。官方和本地模型可从同一个菜单选择。
+每次刷新时，网关保留官方模型的全部字段和优先级，再把本地模型排到官方模型之后。
+网关不会固定某个 GPT 版本，也不会改写你已选的模型。后续官方模型更新无需重新部署。
+若拉取修复前已启用旧版网关，注销并重新登录系统即可加载新版网关，然后打开 Codex。
 官方列表按账号权限和客户端缓存周期自动更新；登录时仅启动网关，本地模型按需加载。
 冷启动可能需要数分钟。服务只监听本机，健康检查地址为 http://127.0.0.1:11439/health 。
 Windows 使用隐藏登录任务，Mac 使用用户级 LaunchAgent。网关会接收云端认证头，

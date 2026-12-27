@@ -169,9 +169,12 @@ test('cloud catalog failures use successful memory or disk data and report stale
   assert.equal((await fallback.json()).extra, 'saved');
   assert.equal(f.gateway.getHealth().catalog.source, 'memory');
   const disk = await fixture(t, (req, res) => { res.writeHead(502); res.end('offline'); });
-  fs.writeFileSync(disk.cloudCachePath, JSON.stringify({ models: [{ slug: 'gpt-cache' }, { slug: LOCAL_MODEL_ALIAS }], fetched_at: '2026-10-11T00:00:00Z' }));
+  fs.writeFileSync(disk.cloudCachePath, JSON.stringify({ models: [
+    { slug: 'gpt-cache', priority: 7 }, { slug: LOCAL_MODEL_ALIAS, priority: -5 },
+  ], fetched_at: '2026-10-11T00:00:00Z' }));
   const fromDisk = await (await fetch(`${disk.url}/models`)).json();
   assert.deepEqual(fromDisk.models.map((model) => model.slug), ['gpt-cache', LOCAL_MODEL_ALIAS]);
+  assert.deepEqual(fromDisk.models.map((model) => model.priority), [7, 8]);
   assert.equal(disk.gateway.getHealth().catalog.source, 'disk-cache');
 });
 

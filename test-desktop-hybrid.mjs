@@ -90,10 +90,15 @@ test('cloud refresh, compressed local calls, no credentials and no cloud fallbac
   const file = path.join(dir, 'local.json');
   fs.writeFileSync(file, JSON.stringify(catalog()));
   const calls = [];
-  let version = 1;
+  // Real account catalogs can be unsorted, contain hidden entries, and gain
+  // a new default while the gateway stays up. Local templates use negative ranks.
+  const previous = { slug: 'gpt-original', priority: 10, visibility: 'list' };
+  const hidden = { slug: 'gpt-hidden', priority: 80, visibility: 'hide' };
+  const next = { slug: 'gpt-new', priority: 1, visibility: 'list', newField: { supported: true } };
+  let cloudModels;
   const fake = http.createServer(async (req, res) => {
     if (req.url === '/official/models?client_version=test') {
-      return res.end(JSON.stringify({ models: [{ slug: 'gpt-' + version }] }));
+      return res.end(JSON.stringify({ models: cloudModels }));
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -109,9 +114,18 @@ test('cloud refresh, compressed local calls, no credentials and no cloud fallbac
       [slug, { url: host + '/' + r.backend, model: r.model }])) });
   try {
     const base = 'http://127.0.0.1:' + gateway.server.address().port + '/v1';
-    for (version of [1, 2]) {
+    for (const [models, expectedDefault, firstLocalPriority] of [
+      [[previous], previous.slug, 11],
+      [[hidden, previous, next], next.slug, 81],
+    ]) {
+      cloudModels = models;
       const list = await (await fetch(base + '/models?client_version=test')).json();
-      assert.deepEqual(list.models.map(m => m.slug), ['gpt-' + version, ...Object.keys(routes)]);
+      assert.deepEqual(list.models.slice(0, models.length), models);
+      const locals = list.models.slice(models.length);
+      assert.deepEqual(locals.map(m => m.slug), Object.keys(routes));
+      assert.deepEqual(locals.map(m => m.priority), locals.map((_, i) => firstLocalPriority + i));
+      const visible = list.models.filter(m => m.visibility !== 'hide').sort((a, b) => a.priority - b.priority);
+      assert.equal(visible[0].slug, expectedDefault);
     }
     assert.equal(calls.length, 0);
     async function send(model) {
