@@ -102,6 +102,8 @@
 !strata-abliterated.mjs
 !test-strata-abliterated.mjs
 !Strata-WindowsRuntime.ps1
+!strata-standby.py
+!test-strata-standby.py
 !Strata-BackgroundHost.cs
 !Run-StrataBridge.ps1
 !Start-StrataBackground.ps1

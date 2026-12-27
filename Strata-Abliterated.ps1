@@ -5,6 +5,7 @@ function Get-StrataFlashTuning($Hardware) {
         'conversation-cache-mib' = $Hardware.ConversationCacheMiB
         'conversation-cache-slots' = $Hardware.ConversationCacheSlots
         'conversation-cache-min-tokens' = 1024
+        'idle-unload' = Get-StrataIdleSeconds
     }
     if ($Hardware.GpuName -match 'RTX 4090 Laptop GPU' -and $Hardware.CpuName -match 'i9-13950HX' -and
         $Hardware.RamGiB -le 65) { $tuning['pcie-frac'] = 0 }
@@ -66,7 +67,10 @@ function Start-StrataSavedPreset($Terminal, $Plan) {
         }
         Write-Host 'Upgrading the saved SC117 memory settings for this computer.'
     }
-    & $Terminal launch --preset $preset @upgrade --yes --no-tui
+    $launch = @('launch','--preset',$preset) + $upgrade
+    $idle = "idle-unload=$(Get-StrataIdleSeconds)"
+    if ($launch -notcontains $idle) { $launch += @('--set',$idle) }
+    Invoke-StrataStandbyLaunch $Terminal ($launch + @('--yes','--no-tui'))
     if ($LASTEXITCODE -ne 0) { throw "Strata startup failed: $LASTEXITCODE" }
 }
 
@@ -166,7 +170,7 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
             if ($LASTEXITCODE) { throw 'Could not stop the existing Strata preset.' }
             $stopped = $true
         }
-        & $Terminal @launch
+        Invoke-StrataStandbyLaunch $Terminal $launch
         if ($LASTEXITCODE) { throw 'Strata could not deploy the selected SC117 files.' }
         $props = Invoke-RestMethod $propsUri -TimeoutSec 15
         $engine = (Invoke-RestMethod "$endpoint/metrics" -TimeoutSec 10).engine

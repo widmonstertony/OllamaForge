@@ -63,9 +63,11 @@ if ($Install) {
         [IO.File]::WriteAllText($tempReceipt,$receipt)
         Move-Item -Force -LiteralPath $tempReceipt -Destination $installReceipt
     } else {
-        & $strata launch --family qwen --model iq3_s --context 128k --kv q4_0 --mtp off --drafting off `
-        --gpu $hardware.GpuIndex --vision cpu --parallel 1 --set "vram-reserve-mib=$($hardware.VramReserveMiB)" --set "resident-budget-gib=$($hardware.ResidentBudgetGiB)" --access local --port 8080 --data-dir $DataDirectory `
-        --save-preset 'Codex IQ3_S 128K' --yes --no-tui
+        Invoke-StrataStandbyLaunch $strata @('launch','--family','qwen','--model','iq3_s','--context','128k',
+            '--kv','q4_0','--mtp','off','--drafting','off','--gpu',$hardware.GpuIndex,'--vision','cpu','--parallel',1,
+            '--set',"vram-reserve-mib=$($hardware.VramReserveMiB)",'--set',"resident-budget-gib=$($hardware.ResidentBudgetGiB)",
+            '--set',"idle-unload=$(Get-StrataIdleSeconds)",'--access','local','--port',8080,'--data-dir',$DataDirectory,
+            '--save-preset','Codex IQ3_S 128K','--yes','--no-tui')
         if ($LASTEXITCODE -ne 0) { throw "Strata installation failed: $LASTEXITCODE" }
     }
 } elseif ($RuntimeOnly -and -not $InfrastructureOnly -and -not (Test-Strata)) {

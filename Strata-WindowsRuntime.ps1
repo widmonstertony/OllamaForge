@@ -171,6 +171,34 @@ function Initialize-OllamaForgeStrata([switch]$SkipRuntimeRepair) {
     return $launcher
 }
 
+# Shared across new deployments and cold starts of existing Windows presets.
+function Get-StrataIdleSeconds { return 300 }
+
+function Invoke-StrataStandbyLaunch($Terminal, [object[]]$LaunchArgs) {
+    # Only the official bundled Terminal has a private Python and known layout.
+    # Other launchers keep Strata's own idle timer without the sampler change.
+    $pythonEnvironment = @($env:STRATA_PYTHON, $env:PYTHONNOUSERSITE, $env:PYTHONHOME, $env:PYTHONPATH)
+    try {
+        if ($Terminal -is [string] -and (Split-Path $Terminal -Leaf) -eq 'strata-direct.ps1' -and !$env:STRATA_PYTHON) {
+            $root = Split-Path (Split-Path $Terminal)
+            $python = Join-Path $root 'python\python.exe'
+            $cache = Join-Path $PSScriptRoot '.runtime\strata-standby'
+            if (Test-Path -LiteralPath $python) {
+                $id = & $python -I (Join-Path $PSScriptRoot 'strata-standby.py') $root $cache
+                if (!$LASTEXITCODE -and $id -match '^[0-9a-f]{20}$') {
+                    $Terminal = Join-Path $cache "$id\bin\strata-direct.ps1"
+                    $env:STRATA_PYTHON = $python
+                    $env:PYTHONNOUSERSITE = '1'
+                    $env:PYTHONHOME = $env:PYTHONPATH = $null
+                } else { Write-Warning 'Strata sampler unchanged. Using native idle unload only.' }
+            }
+        }
+        & $Terminal @LaunchArgs
+    } finally {
+        $env:STRATA_PYTHON, $env:PYTHONNOUSERSITE, $env:PYTHONHOME, $env:PYTHONPATH = $pythonEnvironment
+    }
+}
+
 function Assert-OllamaForgeStrataPlanReady($Plan) {
     if (-not $Plan.ok -or $null -eq $Plan.plan.download -or $Plan.plan.download.gb -gt 0 -or
         @($Plan.plan.download.parts).Count -gt 0 -or $Plan.plan.download.engine_missing -or -not $Plan.plan.download.engine_usable) {

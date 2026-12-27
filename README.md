@@ -314,6 +314,21 @@ existing supervisor and gateway, sign out of Windows and back in to reload them.
 Login starts the lightweight services without loading Strata weights. A local
 Codex request or an explicit assistant launch can start the model. The first
 request can take a few minutes. No local settings file is required.
+
+After **five idle minutes** the server releases the weights on its next timer
+check (typically 300–330 seconds after the last inference finishes). Active
+and queued requests prevent unloading. Health checks do not reset the timer.
+The API stays available and reloads on the next inference. Conversations are
+preserved, but in-memory inference caches are released.
+
+Use Strata Terminal with `--set idle-unload=300` support (tested on 0.1.66).
+For compatible bundled Windows builds, OllamaForge prepares a private server
+copy under `.runtime/strata-standby` using the existing interpreter and weights.
+GPU sampling pauses about three seconds after requests finish and resumes on
+demand. Custom interpreters and unrecognized samplers keep native monitoring.
+To apply this to a running server, wait for a cold start or run
+`npm run restart:strata` when no tasks are in progress.
+
 The supervisor checks Game DVR executable paths, known games and the launcher
 signal every five seconds. It waits for active and queued work to finish before
 unloading weights. The 45-second cooldown after the last game only lifts the

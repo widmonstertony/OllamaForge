@@ -294,6 +294,7 @@ if ($RuntimeOnly) {
                 if ($i -lt 0 -or $args[$i+1] -ne $entry[1]) { throw "Wrong launch option $($entry[0])" }
             }
             $state.extra = $extra
+            if ($extra.'--idle-unload' -ne '300') { throw 'Fresh deployment must unload after five minutes.' }
             if ($args -notcontains 'conversation-cache-min-tokens=1024') { throw 'Small conversation cache missing.' }
             $state.online=$true; $state.calls++
         }
@@ -311,6 +312,7 @@ if ($RuntimeOnly) {
         Install-StrataAbliterated $launch $stage $laptop $dataRoot $customModels
         if ($state.calls -ne 2) { throw 'A larger saved reserve must be kept.' }
         $legacy = $state.extra.Clone()
+        $legacy.Remove('--idle-unload')
         $legacy.'--resident-budget-gib' = '36'
         $legacy.'--prefill' = '8192'
         $legacy.'--conversation-cache-mib' = '2560'
@@ -348,9 +350,12 @@ if ($RuntimeOnly) {
                 $key,$value = $args[$i+1] -split '=',2
                 if ($starts.dropped -and $key -eq 'prefill') { continue }
                 $flag = '--' + $key
-                $next.plan.settings.extra.$flag = $value
+                $next.plan.settings.extra | Add-Member -NotePropertyName $flag -NotePropertyValue $value -Force
             }
             if ($args -contains '--plan') { return ($next | ConvertTo-Json -Depth 8 -Compress) }
+            if (@($args | Where-Object { $_ -eq 'idle-unload=300' }).Count -ne 1) {
+                throw 'Cold startup must request the idle timer exactly once, even for older presets.'
+            }
             if ($args -contains '--save-preset') {
                 $starts.saves++
                 $saved.extra = $next.plan.settings.extra
