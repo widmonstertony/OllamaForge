@@ -371,6 +371,13 @@ if ($RuntimeOnly) {
         if ($starts.saves -ne 1 -or $starts.count -ne 2 -or -not (Test-StrataFlashTuning $saved (Get-StrataFlashTuning $laptop))) {
             throw 'A second startup must reuse the upgraded preset.'
         }
+        $saved.extra.'--idle-unload' = '900'
+        $saved.extra.'--prefill' = '4096'
+        Start-StrataSavedPreset $cold $plan
+        Start-StrataSavedPreset $cold $plan
+        if ($starts.saves -ne 2 -or $saved.extra.'--idle-unload' -ne '300' -or $saved.extra.'--prefill' -ne '4096') {
+            throw 'Migrate the old 900s timer once and preserve unrelated settings.'
+        }
         Write-Host 'PASS: SC117 memory tiers, safe legacy upgrade, repeat startup and custom settings.'
         $state.online=$false; $state.wrong=$true
         $failed=$false

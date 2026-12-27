@@ -17,8 +17,7 @@ jobs:
           node-version: '24.22.3'
       - run: npm test
       - name: Strata standby sampler
-        run: python3 -B test-strata-standby.py
-        if: runner.os != 'Windows'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B test-strata-standby.py
       - name: macOS MLX request handoff
         if: runner.os == 'macOS'
         run: python3 macos/test_mlx_request_handoff.py

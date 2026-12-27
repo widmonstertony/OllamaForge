@@ -52,12 +52,19 @@ function Start-StrataSavedPreset($Terminal, $Plan) {
     Assert-OllamaForgeStrataPlanReady $Plan
     $preset = 'Codex IQ3_S 128K'
     $upgrade = @(Get-StrataFlashUpgrade $Plan)
+    $settings = $Plan.plan.settings
+    $seconds = Get-StrataIdleSeconds
+    $idle = "idle-unload=$seconds"
+    if ($settings.model -eq 'IQ3_S' -and $settings.port -eq 8080 -and $settings.context -eq 131072 -and
+        $settings.extra.'--idle-unload' -ne [string]$seconds -and $upgrade -notcontains $idle) {
+        $upgrade += @('--set',$idle)
+    }
     if ($upgrade.Count) {
         $upgrade += @('--save-preset',$preset)
         $preview = (& $Terminal launch --preset $preset @upgrade --plan --no-tui --output json | Out-String) | ConvertFrom-Json
         if ($LASTEXITCODE -or $preview.plan.settings.model_path -ne $Plan.plan.settings.model_path -or
             $preview.plan.settings.context -ne 131072) {
-            throw 'Strata could not validate the memory upgrade for the saved weights.'
+            throw 'Strata could not validate the preset upgrade for the saved weights.'
         }
         Assert-OllamaForgeStrataPlanReady $preview
         for ($i = 0; $i -lt $upgrade.Count - 2; $i += 2) {
@@ -65,10 +72,9 @@ function Start-StrataSavedPreset($Terminal, $Plan) {
             $flag = '--' + $key
             if ($preview.plan.settings.extra.$flag -ne $value) { throw "Strata ignored $flag in the upgrade plan." }
         }
-        Write-Host 'Upgrading the saved SC117 memory settings for this computer.'
+        Write-Host 'Updating the saved Strata IQ3_S settings for this computer.'
     }
     $launch = @('launch','--preset',$preset) + $upgrade
-    $idle = "idle-unload=$(Get-StrataIdleSeconds)"
     if ($launch -notcontains $idle) { $launch += @('--set',$idle) }
     Invoke-StrataStandbyLaunch $Terminal ($launch + @('--yes','--no-tui'))
     if ($LASTEXITCODE -ne 0) { throw "Strata startup failed: $LASTEXITCODE" }
