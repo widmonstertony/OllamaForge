@@ -25,7 +25,8 @@ export function serverArgs(home) {
     '--ctx-size', String(selector.contextWindow), '--max-tokens', String(selector.maxTokens),
     '--mtp', '--kv-quant', '4', '--mtp-head-kv-quant', '--qwen-gdn', '16',
     '--max-concurrent', '1', '--timeout', '1200', '--gpu-warm-secs', '60',
-    '--prefix-cache-mem', '1GB', '--prefix-cache-disk', '6GB', '--log-file', 'off',
+    '--prefix-cache-disk', '6GB', '--log-file', 'off', '--memory-budget-gb', '43',
+    '--ssd-prefetch', 'auto', '--expert-cache-bias', 'auto',
     '--prefill-chunk-max', '2048', '--preserve-thinking', 'off', '--no-vision', '--no-prevent-sleep', '--no-update-check'];
 }
 
