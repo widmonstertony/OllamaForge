@@ -84,7 +84,6 @@ export function localCompactionPolicy(contextWindow) {
     headroomTokens,
     retainRatio: 0.16,
     maxTokens: headroomTokens,
-    compactionRetries: 0,
     maxOverflowRetries: 1,
   };
 }

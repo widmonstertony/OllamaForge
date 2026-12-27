@@ -151,7 +151,8 @@ for (const window of [8192, 32768, 65536, 131072]) {
   assert.ok(threshold > (window - output) * policy.retainRatio);
   assert.equal(policy.maxTokens, policy.headroomTokens);
   assert.ok(policy.maxTokens <= 8192);
-  assert.equal(policy.compactionRetries, 0);
+  assert.equal(policy.maxOverflowRetries, 1);
+  assert.equal('compactionRetries' in policy, false);
   if (window >= 32768) {
     assert.ok(threshold + step < hard, `Window ${window} must leave room to retry before hard limit.`);
   }
