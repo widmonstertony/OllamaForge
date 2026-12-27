@@ -15,7 +15,7 @@ const args = serverArgs(os.homedir());
 for (const [flag, value] of Object.entries({
   '--host': '127.0.0.1', '--ctx-size': '131072', '--prefix-cache-disk': '6GB',
   '--kv-quant': '4', '--memory-budget-gb': '43', '--gpu-warm-secs': '60',
-  '--ssd-prefetch': 'auto', '--expert-cache-bias': 'auto', '--port': '11442',
+  '--expert-cache-bias': 'auto', '--port': '11442',
   '--preserve-thinking': 'off',
 })) assert.equal(args[args.indexOf(flag) + 1], value);
 assert.ok(!args.includes('--prefix-cache-mem'), 'Keep RAM headroom for desktop apps on 64 GiB Macs.');
