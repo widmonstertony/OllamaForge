@@ -116,12 +116,15 @@ async function forward(url, body, res, signal) {
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', onAbort);
-      call.off('error', onError);
-      call.off('close', onClose);
       fn(value);
     };
     const onError = error => done(reject, error);
-    const onClose = () => done(reject, new Error('Local upstream closed before response'));
+    const onClose = () => {
+      // destroy(reason) can emit 'error' on a later tick, after the header
+      // promise has already rejected. Keep the request covered until close.
+      call.off('error', onError);
+      if (!settled) done(reject, new Error('Local upstream closed before response'));
+    };
     const onAbort = () => {
       const reason = signal.reason instanceof Error ? signal.reason : new Error('Client aborted');
       call.destroy(reason);
@@ -134,7 +137,10 @@ async function forward(url, body, res, signal) {
     call = http.request(url, {
       method: 'POST', agent: false, headers: { 'content-type': 'application/json', 'content-length': body.length,
         accept: 'text/event-stream, application/json' },
-    }, response => done(resolve, response));
+    }, response => {
+      if (settled) return response.destroy();
+      done(resolve, response);
+    });
     call.setTimeout(1500000, () => call.destroy(new Error('Local request timed out')));
     call.on('error', onError);
     call.once('close', onClose);
@@ -153,7 +159,8 @@ async function forward(url, body, res, signal) {
   signal?.addEventListener('abort', onStreamAbort, { once: true });
   try {
     if (res.destroyed || signal?.aborted) {
-      onStreamAbort();
+      // No pipeline error handler yet. Let finally close the streams without
+      // emitting a second error on the response during the handoff.
       throw signal?.reason ?? new Error('Client closed before response');
     }
     res.writeHead(upstream.statusCode, { 'content-type': upstream.headers['content-type'] || 'application/json',

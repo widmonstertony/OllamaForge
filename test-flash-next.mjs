@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -111,4 +113,66 @@ try {
   catalog.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+// Exercise the real transport on every OS, without launching a model process.
+const backend = http.createServer(async (req, res) => {
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  const { mode } = JSON.parse(raw);
+  if (mode === 'prefill') return; // keep the socket open without sending headers
+  if (mode === 'chunked' || mode === 'close-delimited') {
+    if (mode === 'close-delimited') {
+      res.useChunkedEncodingByDefault = false;
+      res.shouldKeepAlive = false;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: partial\n\n');
+    return;
+  }
+  if (mode === 'reset') return res.destroy();
+  res.end('ok');
+});
+const backendURL = await listen(backend);
+let retired = 0;
+const worker = {
+  start: async () => backendURL,
+  stop: async abandoned => { if (abandoned) retired++; },
+  status: () => ({ loaded: false }),
+};
+const live = createRouter(managed, runner, undefined, 30_000, worker, async () => []);
+try {
+  const base = await listen(live);
+  const request = (mode, signal = AbortSignal.timeout(5000)) => fetch(base + '/v1/responses', {
+    method: 'POST', headers: { 'x-ollamaforge-harness': randomUUID() },
+    body: JSON.stringify({ model: flash, mode }), signal,
+  });
+  for (const mode of ['prefill', 'chunked', 'close-delimited']) {
+    const before = retired;
+    const stop = new AbortController();
+    const received = once(backend, 'request', { signal: AbortSignal.timeout(5000) });
+    const pending = request(mode, stop.signal);
+    const [incoming, response] = await received;
+    if (!incoming.readableEnded) await once(incoming, 'end', { signal: AbortSignal.timeout(5000) });
+    const closed = once(response, 'close', { signal: AbortSignal.timeout(5000) });
+    if (mode !== 'prefill') {
+      const reader = (await pending).body.getReader();
+      assert.match(new TextDecoder().decode((await reader.read()).value), /partial/);
+    } else {
+      assert.equal(response.headersSent, false);
+    }
+    stop.abort();
+    if (mode === 'prefill') await assert.rejects(pending, { name: 'AbortError' });
+    assert.equal(await (await request('retry')).text(), 'ok');
+    await closed;
+    assert.equal(retired, before + 1);
+    assert.equal((await (await fetch(base + '/health')).json()).active, 0);
+  }
+  assert.equal((await request('reset')).status, 503);
+  assert.equal(await (await request('retry')).text(), 'ok');
+} finally {
+  backend.closeAllConnections();
+  backend.close();
+  live.closeAllConnections();
+  await live.shutdown();
+}
 console.log('PASS: Flash Next catalog, local-only switching, cache policy, idle release and Harness fallback.');
+console.log('PASS: Flash Next cancellation before headers and during SSE, upstream reset and queue recovery.');
