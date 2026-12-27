@@ -41,6 +41,12 @@ foreach ($service in $services) {
     }
 }
 if ($RegisterOnly) { Write-Output 'Assistant login/recovery tasks registered; no service was manually started.'; return }
+# Only a user opening an assistant should bring up its local model. A login
+# task runs the lightweight service directly and never reaches this branch.
+. (Join-Path $PSScriptRoot 'Strata-GameMode.ps1')
+& (Join-Path $PSScriptRoot 'Start-StrataBackground.ps1') -Once
+$strata = Invoke-RestMethod 'http://127.0.0.1:8080/health' -TimeoutSec 5
+if (!(Test-GameStrataPreset $strata) -or $strata.model -ne $saved.model) { throw 'Strata preset mismatch.' }
 Write-Output 'Background tasks and desktop shortcuts are ready; waiting for the requested local service.'
 $deadline = (Get-Date).AddMinutes(15)
 $waitPorts = @()
@@ -52,11 +58,12 @@ foreach ($port in $waitPorts) {
             $endpoint = if ($port -eq $saved.openclawPort) { '/readyz' } else { '/' }
             $ready = (Invoke-WebRequest -Uri ('http://127.0.0.1:' + $port + $endpoint) -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200
             if ($ready -and $port -eq $saved.openclawPort) {
-                $receipt = Get-Content -LiteralPath (Join-Path $PSScriptRoot '.runtime\openclaw-ready.json') -Raw -Encoding UTF8 | ConvertFrom-Json
                 $ownerPid = (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop | Select-Object -First 1).OwningProcess
-                $ready = $receipt.pid -eq $ownerPid -and $receipt.model -eq $saved.model
                 $strata = Invoke-RestMethod 'http://127.0.0.1:8080/health' -TimeoutSec 2
-                $ready = $ready -and $strata.loaded -and $strata.model -eq $saved.model
+                # Verify the gateway and model endpoint without sending a synthetic chat.
+                $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $ownerPid"
+                $ready = $owner.CommandLine -and $owner.CommandLine.IndexOf($services[0].Needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                    (Test-GameStrataPreset $strata) -and $strata.model -eq $saved.model
             }
         } catch { $ready = $false }
         if (-not $ready) { Start-Sleep -Milliseconds 500 }

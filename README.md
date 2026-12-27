@@ -292,7 +292,7 @@ The default data directory is **Strata-data beside the checkout**. Pass `-DataDi
 
 On Windows, run `npm run check:strata` to preview the selected GPU and memory limits. A 64 GB class PC uses 28 GiB for resident experts and one 2,048 MiB conversation cache slot. The expert budget increases with physical RAM up to 48 GiB. At that cap, two slots share 2,560 MiB. The installer reserves at least 2,048 MiB of VRAM and lets Strata choose the prefill chunk size. Lower RAM use can increase SSD reads.
 
-Existing installations can pull the update and run `npm run restart:strata` when idle, or wait for the next cold start at login. The launcher upgrades recognized legacy SC117 defaults after a download-free plan check. Custom presets are left alone at login. An explicit deployment reapplies hardware defaults. Avoid running other memory-heavy workloads alongside long prompts.
+Existing installations can pull the update and run `npm run restart:strata` when idle, or wait for the next explicit local start. The launcher upgrades recognized legacy SC117 defaults after a download-free plan check. Custom presets are left alone at login. An explicit deployment reapplies hardware defaults. Avoid running other memory-heavy workloads alongside long prompts.
 
 [Model files at the pinned revision](https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF/tree/90a3350cd800ec1fe0d1660a38414ad9e985782f/IQ3_S)
 
@@ -308,16 +308,19 @@ npm run restart:strata
 npm run startup:strata:disable
 ~~~
 
-**Automatic VRAM release for Windows games** is included in `npm run deploy:strata-abliterated`.
+**On-demand loading and automatic VRAM release for Windows games** are included in `npm run deploy:strata-abliterated`.
 For an installed IQ3_S 128K preset, use `npm run startup:strata`. After updating an
 existing supervisor and gateway, sign out of Windows and back in to reload them.
+Login starts the lightweight services without loading Strata weights. A local
+Codex request or an explicit assistant launch can start the model. The first
+request can take a few minutes. No local settings file is required.
 The supervisor checks Game DVR executable paths, known games and the launcher
 signal every five seconds. It waits for active and queued work to finish before
-unloading weights. After 45 seconds without games, it checks each selected GPU
-and available RAM against the model's expert arena before restoring a previously
-loaded model. Standby stays idle. See `%LOCALAPPDATA%\OllamaForge\startup.log`.
+unloading weights. The 45-second cooldown after the last game only lifts the
+request block. Weights stay unloaded until the next local request.
+See `%LOCALAPPDATA%\OllamaForge\startup.log`.
 
-Requires Strata hardware metrics and `/v1/unload` and `/v1/load` on the Windows
+Requires Strata request metrics and `/v1/unload` on the Windows
 IQ3_S 128K service (8080). Codex locally pauses requests to this model while
 cloud requests continue. Other clients accessing 8080 directly can still wake
 the model. Standalone Ollama and Qwen4 Compact are outside this supervisor.
@@ -368,10 +371,9 @@ creates its own credentials and Python environment. Private state stays untracke
 
 OpenClaw runs at normal priority with a hidden supervisor: it retries a failed
 child after five seconds, and a repeating one-minute, single-instance trigger
-recovers a dead supervisor. Launchers wait for the loaded Strata model, Gateway
-readiness, a real reply in a separate startup-check session, and successful run
-settlement. Serving the dashboard HTML alone is insufficient. Full cold startup
-still takes time; login startup performs it automatically.
+recovers a dead supervisor. Login and recovery start the gateway without sending
+a warmup chat. The shortcut verifies gateway ownership, service readiness and the
+saved Strata endpoint. The first real message runs inference.
 
 The default bundled skills cover Windows development, GitHub, debugging and
 visualization, with continuous skill watching off. Explicit user skill/watch

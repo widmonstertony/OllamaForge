@@ -30,7 +30,7 @@ if ($existing) {
     Set-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
 } else {
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-        -Description 'OllamaForge: start cloud gateway and IQ3_S on user login; recover stopped services every 30 seconds.' | Out-Null
+        -Description 'OllamaForge: start the bridge and game monitor at login. Load Strata on demand only.' | Out-Null
 }
 Enable-ScheduledTask -TaskName $taskName | Out-Null
 # Migrate a healthy legacy bridge as well: its HTTP health alone cannot tell

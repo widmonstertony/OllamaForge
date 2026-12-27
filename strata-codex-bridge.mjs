@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import http from 'node:http';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
@@ -19,10 +21,21 @@ function decode(body, encoding) {
   }
 }
 
+async function startStrata() {
+  const env = { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH };
+  delete env.PSModulePath;
+  await promisify(execFile)(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+      fileURLToPath(new URL('./Setup-Strata.ps1', import.meta.url)), '-RuntimeOnly'], { windowsHide: true, env, timeout: 600000 });
+}
+
+const managedWindows = base => process.platform === 'win32' && base === 'http://127.0.0.1:8080';
+
 // Only the exact Strata model goes to Strata. Everything else retains Ollama's
 // existing cloud/local routing. Never send the user's cloud credentials to Strata.
-export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080', ollamaBase = 'http://127.0.0.1:11434', startOnDemand,
-  gameLease = process.platform === 'win32' && strataBase === 'http://127.0.0.1:8080'
+export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080', ollamaBase = 'http://127.0.0.1:11434',
+  startOnDemand = managedWindows(strataBase) ? startStrata : undefined,
+  gameLease = managedWindows(strataBase)
     ? new URL('./.runtime/strata-game.pause', import.meta.url) : null } = {}) {
   let lastContext = null;
   let starting, validatedAt = 0;
@@ -67,7 +80,8 @@ export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080'
       const local = parsed?.model === STRATA_MODEL;
       if (local) {
         if (gameLease) {
-          const age = Date.now() - fs.statSync(gameLease, { throwIfNoEntry: false })?.mtimeMs;
+          const marker = fs.statSync(gameLease, { throwIfNoEntry: false });
+          const age = Date.now() - Math.floor(marker?.mtimeMs);
           if (age >= 0 && age < 30000) {
             return json(409, { error: { type: 'game_paused', message: 'Strata is paused for a game. Retry after exit or select a cloud model.' } });
           }

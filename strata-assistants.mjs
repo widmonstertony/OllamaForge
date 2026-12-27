@@ -70,19 +70,10 @@ async function serve(kind) {
     ? openClawEnvironment(process.env, [path.join(RUNTIME, 'node_modules', '.bin'), ...openClawToolDirectories()])
     : process.env, windowsHide: true, stdio: ['ignore', out, err] }); }
   finally { fs.closeSync(out); fs.closeSync(err); }
-  const controller = new AbortController();
-  const receiptFile = path.join(ROOT, '.runtime', 'openclaw-ready.json');
-  const removeReceipt = () => {
-    if (kind !== 'openclaw') return;
-    try { if (JSON.parse(fs.readFileSync(receiptFile, 'utf8')).pid === child.pid) fs.unlinkSync(receiptFile); } catch { }
-  };
-  child.on('error', error => { controller.abort(); removeReceipt(); console.error(error.message); process.exitCode = 1; });
-  child.on('exit', code => { controller.abort(); removeReceipt(); process.exitCode = code ?? 1; });
-  if (kind === 'openclaw' && child.pid) {
-    try { fs.unlinkSync(receiptFile); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    await warmOpenClaw({ configFile: CONFIG, identityFile: path.join(ROOT, '.runtime', 'openclaw-client-identity.json'), receiptFile,
-      pid: child.pid, model: saved.model, signal: controller.signal });
-  }
+  // Login and recovery start the gateway only. Delayed warmup chats can
+  // put weights back in VRAM even after a game has started.
+  child.on('error', error => { console.error(error.message); process.exitCode = 1; });
+  child.on('exit', code => { process.exitCode = code ?? 1; });
 }
 
 try {

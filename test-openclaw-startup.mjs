@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +9,25 @@ import { warmOpenClaw } from './openclaw-startup.mjs';
 import { openClawEnvironment, openClawToolDirectories, strataModelDefinition, withOpenClawPerformanceDefaults } from './openclaw-performance.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ollamaforge-openclaw-'));
+// Exercise the login entry point without a user profile, GPU or real gateway.
+const runtime = path.join(directory, '.runtime');
+const bin = path.join(runtime, 'openclaw', 'node_modules', 'openclaw');
+fs.mkdirSync(bin, { recursive: true });
+for (const file of ['strata-assistants.mjs', 'openclaw-performance.mjs']) {
+  fs.copyFileSync(new URL(file, import.meta.url), path.join(directory, file));
+}
+fs.writeFileSync(path.join(runtime, 'strata-assistants.json'), JSON.stringify({ openclawPort: 18789, model: 'test' }));
+fs.writeFileSync(path.join(directory, 'openclaw-startup.mjs'),
+  "export function warmOpenClaw() { throw Error('Login triggered model inference'); }");
+fs.writeFileSync(path.join(bin, 'openclaw.mjs'), "console.log('gateway started')");
+for (const phase of ['login', 'recovery']) {
+  const result = spawnSync(process.execPath, ['strata-assistants.mjs', 'serve-openclaw'],
+    { cwd: directory, encoding: 'utf8', windowsHide: true, timeout: 10000 });
+  assert.equal(result.status, 0, phase + ': ' + result.stderr);
+}
+assert.equal(fs.readFileSync(path.join(runtime, 'openclaw.stdout.log'), 'utf8').trim().split(/\r?\n/).length, 2);
+assert.doesNotMatch(fs.readFileSync(new URL('./Run-OpenClaw.ps1', import.meta.url), 'utf8'), /warm-openclaw/);
+console.log('PASS: OpenClaw login and recovery start the gateway without inference.');
 const identity = loadGatewayIdentity(path.join(directory, 'identity.json'));
 assert.deepEqual(loadGatewayIdentity(path.join(directory, 'identity.json')), identity);
 const config = { gateway: { port: 18789, auth: { mode: 'token', token: 'fixture-only' } }, tools: { profile: 'full' }, agents: { defaults: { model: { primary: 'strata/test' } } } };

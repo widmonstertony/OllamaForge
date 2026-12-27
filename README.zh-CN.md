@@ -264,17 +264,19 @@ npm run deploy:strata-abliterated
 
 在 Windows 上运行 `npm run check:strata` 可预览选中的显卡和内存预算。64 GB 级机器给常驻专家分配 28 GiB，会话缓存使用 1 个槽位、共 2,048 MiB。内存越大，常驻预算越高，最高 48 GiB。达到上限时，2 个槽位共享 2,560 MiB 会话缓存。安装器至少预留 2,048 MiB 显存，预填充分块由 Strata 自动选择。降低内存占用可能增加 SSD 读取。
 
-已有安装拉取更新后，可在空闲时运行 `npm run restart:strata`，也可以等下次登录冷启动。启动器会识别旧版 SC117 默认参数，确认启动计划无需下载后再升级。登录时保留自定义预设。重新执行部署命令则按本机硬件重新配置。长上下文运行时尽量避免同时启动其他高内存负载。
+已有安装拉取更新后，可在空闲时运行 `npm run restart:strata`，也可以等下次主动使用本地模型时冷启动。启动器会识别旧版 SC117 默认参数，确认启动计划无需下载后再升级。登录时保留自定义预设。重新执行部署命令则按本机硬件重新配置。长上下文运行时尽量避免同时启动其他高内存负载。
 
 [固定版本的模型分片](https://huggingface.co/SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF/tree/90a3350cd800ec1fe0d1660a38414ad9e985782f/IQ3_S)
 
 ### 其他 Strata 命令
 
-**Windows 游戏自动释放显存** 随 `npm run deploy:strata-abliterated` 安装。已经装好 IQ3_S 128K 的机器可运行 `npm run startup:strata`。已有后台任务的机器拉取更新后，注销并重新登录 Windows 即可加载新版监控和网关。
+**Windows 按需加载和游戏自动释放显存** 随 `npm run deploy:strata-abliterated` 安装。已经装好 IQ3_S 128K 的机器可运行 `npm run startup:strata`。已有后台任务的机器拉取更新后，注销并重新登录 Windows 即可加载新版监控和网关。
 
-监控每 5 秒检查 Windows Game DVR 记录的程序路径、已知游戏进程和启动器信号。识别到游戏后，等本地请求和队列清空，再用 Strata 的 `/v1/unload` 卸载模型。最后一个游戏退出 45 秒后，根据 Strata 报告的各张显卡占用、常驻专家内存和可用 RAM 决定何时恢复。原来就在待机的模型继续待机。日志在 `%LOCALAPPDATA%\OllamaForge\startup.log`。
+登录时只启动轻量服务，默认不加载 Strata 权重，无需额外开关。在 Codex 发起本地请求或主动打开助手时才会启动本地模型，首次冷启动可能需要几分钟。
 
-仅管理本仓库的 Windows Strata IQ3_S 128K 服务（8080），需要支持 `/v1/unload`、`/v1/load` 和硬件指标的 Strata。游戏期间 Codex 暂停向该模型发送新请求，云端照常使用。直接访问 8080 的其他客户端仍可能主动唤醒模型。独立的 Ollama 和 Qwen4 Compact 不受此功能控制。
+监控每 5 秒检查 Windows Game DVR 记录的程序路径、已知游戏进程和启动器信号。识别到游戏后，等本地请求和队列清空，再用 Strata 的 `/v1/unload` 卸载模型。最后一个游戏退出 45 秒后只解除请求限制，模型保持待机，直到下一次本地请求。日志在 `%LOCALAPPDATA%\OllamaForge\startup.log`。
+
+仅管理本仓库的 Windows Strata IQ3_S 128K 服务（8080），需要支持 `/v1/unload` 和请求队列指标的 Strata。游戏期间 Codex 暂停向该模型发送新请求，云端照常使用。直接访问 8080 的其他客户端仍可能主动唤醒模型。独立的 Ollama 和 Qwen4 Compact 不受此功能控制。
 
 ~~~powershell
 npm run check:strata
@@ -321,10 +323,9 @@ OpenClaw 保持本机令牌认证；JARVIS 网页通过原有受限桥接的 123
 端口被其他应用使用时会拒绝覆盖。首次 OpenClaw 初始化可能需要几分钟，入口会等待就绪。
 其他机器需要自行初始化认证和 Python 环境；本机配置、令牌、会话和权重均不提交。
 
-OpenClaw 登录任务使用正常优先级和无终端的进程监护：子进程退出后五秒重试，
-每分钟的单实例触发还能恢复监护进程本身。入口会等待 Strata 已加载、Gateway
-就绪，以及独立自检会话的真实回复和运行提交完成；HTML 能打开不代表模型就绪。
-完整冷启动仍需加载运行环境，登录后自动完成，无需手动运行命令。
+OpenClaw 登录任务在后台运行，子进程退出后五秒重试，每分钟检查监护进程。
+登录及故障恢复时不发送预热消息。桌面入口检查网关进程归属、服务就绪状态和
+Strata 模型配置，第一条真实消息才会触发推理。
 
 默认技能集面向 Windows 开发、GitHub、调试和可视化，关闭技能目录的持续扫描；
 已有明确的技能选择和 watch 设置优先保留。电脑、浏览器等工具配置继续沿用。

@@ -15,6 +15,7 @@ function Get-Health([string]$Url) {
 . (Join-Path $PSScriptRoot 'Strata-GameMode.ps1')
 $previousState = ''
 Write-State 'Supervisor started with game detection for the local IQ3_S model. No downloads or Codex restart.'
+Write-State 'ON DEMAND: no automatic model load at login or after gaming.'
 do {
     $pauseReason = $null
     try {
@@ -24,7 +25,7 @@ do {
         }
         if (!$Once) { Set-StrataGameLease ([bool]$pauseReason) }
         $strata = Get-Health 'http://127.0.0.1:8080/health'
-        if ($pauseReason -or ($null -ne $resumeArenaMiB -and $strata)) {
+        if ($pauseReason) {
             $metrics = if (Test-GameStrataPreset $strata) { Get-Health 'http://127.0.0.1:8080/metrics' }
             $state = Update-StrataGameMode $pauseReason $strata $metrics
         } else {
@@ -33,15 +34,8 @@ do {
             if (-not $ollama.version -or $bridge.service -ne 'ollamaforge-strata-bridge' -or $bridge.contextPolicy -ne 'desktop-v1' -or $bridge.desktopControl -ne 'native-v1') {
                 & (Join-Path $PSScriptRoot 'Setup-Strata.ps1') -InfrastructureOnly
             }
-            # A previously loaded server that exited during play needs a cold
-            # start. A never-used hybrid model should remain deferred.
-            if (!$Once -and $null -eq $resumeArenaMiB -and !$strata -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.runtime\desktop-hybrid\local.json'))) {
-                if ($previousState -ne 'DEFERRED') { Write-State 'DEFERRED: Strata starts on the first local request.' }
-                $previousState = 'DEFERRED'
-                Start-Sleep -Seconds 5
-                continue
-            }
-            if (-not $strata) {
+            # Explicit launchers (-Once) and local Codex requests can still cold-start.
+            if ($Once -and !$strata) {
                 Write-State 'Starting the saved Strata preset.'
                 & (Join-Path $PSScriptRoot 'Setup-Strata.ps1') -RuntimeOnly
                 $strata = Get-Health 'http://127.0.0.1:8080/health'
@@ -53,8 +47,9 @@ do {
                 $metrics = Get-Health 'http://127.0.0.1:8080/metrics'
                 $standby = $metrics.live.state -eq 'unloaded' -and $metrics.live.queued -eq 0
             }
-            if ($expected -and $strata.loaded) {
-                $resumeArenaMiB = $null
+            if (!$Once -and !$strata) {
+                $state = 'DEFERRED: Strata starts on the first local request.'
+            } elseif ($expected -and $strata.loaded) {
                 $state = 'READY: cloud gateway, loopback bridge, IQ3_S 128K.'
             } elseif ($standby) {
                 $state = 'READY: IQ3_S 128K server in standby; the next request reloads the model automatically.'
@@ -74,7 +69,7 @@ do {
         # Poll cheaply while waiting for the next normal 30-second health check.
         for ($tick = 0; $tick -lt 6; $tick++) {
             Start-Sleep -Seconds 5
-            if ($pauseReason -or $null -ne $resumeArenaMiB -or (Get-RunningGame)) { break }
+            if ($pauseReason -or (Get-RunningGame)) { break }
         }
     }
 } while (-not $Once)

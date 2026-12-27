@@ -2,8 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { once } from 'node:events';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { startHybridGateway } from './codex-hybrid-gateway.mjs';
 import { startAdapter } from './codex-ollama-adapter.mjs';
@@ -72,14 +70,6 @@ export async function discover(configDir, platform = process.platform, home = os
   return buildCatalog({ tags, mac, strata });
 }
 
-async function startStrata() {
-  const env = { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH };
-  delete env.PSModulePath;
-  await promisify(execFile)(path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-      path.join(root, 'Setup-Strata.ps1'), '-RuntimeOnly'], { windowsHide: true, env, timeout: 600000 });
-}
-
 export async function startDesktop(file = manifest, listenPort = port) {
   const { configDir, instance, routes, models } = read(file);
   const aliases = models.map(m => m.slug);
@@ -107,8 +97,7 @@ export async function startDesktop(file = manifest, listenPort = port) {
       urls.ollama = await listen(startAdapter({ port: 0 })) + '/v1';
     }
     if (aliases.includes(STRATA_MODEL)) {
-      const startOnDemand = process.platform === 'win32' ? startStrata : undefined;
-      urls.strata = await listen(startBridge({ port: 0, startOnDemand })) + '/api/codex/v1';
+      urls.strata = await listen(startBridge({ port: 0 })) + '/api/codex/v1';
     }
     const localTargets = Object.fromEntries(aliases.map(alias => {
       const { backend, model } = routes[alias];

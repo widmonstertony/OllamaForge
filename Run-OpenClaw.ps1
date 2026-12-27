@@ -10,12 +10,6 @@ while ($true) {
         if (-not $owner.CommandLine -or $owner.CommandLine.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -lt 0) { throw 'OpenClaw port belongs to another runtime; nothing was replaced.' }
         $ownerPid = $listener.OwningProcess
         $started = (Get-Process -Id $ownerPid).StartTime
-        $verified = $false
-        try {
-            $receipt = Get-Content -LiteralPath (Join-Path $PSScriptRoot '.runtime\openclaw-ready.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-            $verified = $receipt.pid -eq $ownerPid -and $receipt.model -eq $saved.model
-        } catch { }
-        if (-not $verified) { & $node (Join-Path $PSScriptRoot 'strata-assistants.mjs') warm-openclaw $ownerPid }
         Write-Output ('Monitoring the existing owned OpenClaw PID ' + $ownerPid)
         do {
             Start-Sleep -Seconds 5

@@ -28,17 +28,16 @@ $null = Get-GamePauseReason 'second' ($now.AddSeconds(40))
 if (!(Get-GamePauseReason $null ($now.AddSeconds(84))) -or
     (Get-GamePauseReason $null ($now.AddSeconds(86)))) { throw 'Cooldown must follow the last game.' }
 
-function Get-RunningGame { return $script:fakeGame }
-function Invoke-GameModelAction($Action) {
-    $script:actions += $Action
-    if ($script:simulateBusy) { return 'busy' }
-    if ($Action -eq 'unload') { return 'unloaded' }
-    return 'loaded'
+function Invoke-RestMethod($Method,$Uri,$MaximumRedirection,$TimeoutSec,$ContentType,$Body) {
+    if ($Method -ne 'Post' -or $Uri -ne 'http://127.0.0.1:8080/v1/unload?wait=0' -or
+        ($Body | ConvertFrom-Json).model -ne $h.model) { throw 'Expected nonblocking unload of the saved model only.' }
+    $script:unloads++
+    if ($script:simulateBusy) { throw 'busy' }
+    return @{status='unloaded'}
 }
-$actions = @()
+$unloads = 0
 $h = @{service='strata'; model='qwen3.8-flash-next-iq3_s'; max_context=131072; loaded=$true}
-$m = @{engine=@{arena_mib=28672}; live=@{state='idle';queued=0};
-    hardware=@{ram_total=64GB;ram_used=16GB;gpu_mem_total=16GB;gpu_mem_used=1GB}}
+$m = @{live=@{state='idle';queued=0}}
 $other = $h.Clone()
 $other.model = 'different'
 foreach ($bad in @(@{}, @{service='other'}, $other)) {
@@ -49,44 +48,68 @@ foreach ($live in @(@{},@{state='busy';queued=0},@{state='loading';queued=0},@{s
     $m.live = $live
     $null = Update-StrataGameMode 'game' $h $m
 }
-if ($actions.Count -or $null -ne $resumeArenaMiB) { throw 'An unknown, busy or dormant model was changed.' }
+if ($unloads) { throw 'An unknown, busy or dormant model was changed.' }
 $m.live = @{state='idle';queued=0}
 $simulateBusy = $true
-$null = Update-StrataGameMode 'game' $h $m
-if ($null -ne $resumeArenaMiB) { throw 'A racing request must cancel unload.' }
+try { $null = Update-StrataGameMode 'game' $h $m; throw 'Expected a racing request to block unload.' }
+catch { if ($_.Exception.Message -ne 'busy') { throw } }
 $simulateBusy = $false
-$actions = @()
 $null = Update-StrataGameMode 'game' $h $m
-$h.loaded = $false
-$m.live.state = 'unloaded'
-$null = Update-StrataGameMode 'game' $h $m
-if ($resumeArenaMiB -ne 28672) { throw 'Lost the laptop arena size.' }
-$m.hardware.gpu_mem_used = 5GB
 $null = Update-StrataGameMode '' $h $m
-$m.hardware.gpu_mem_used = 1GB
-$m.hardware.ram_used = 40GB
-$null = Update-StrataGameMode '' $h $m
-$m.hardware.ram_used = 16GB
-$fakeGame = 'new game'
-$null = Update-StrataGameMode '' $h $m
-if (($actions -join ',') -ne 'unload') { throw 'Reloaded while busy or with insufficient resources.' }
-$fakeGame = $null
-$resumeAt = [datetime]::MinValue
-$null = Update-StrataGameMode '' $h $m
-if (($actions -join ',') -ne 'unload,load' -or $null -ne $resumeArenaMiB) { throw 'Failed to resume exactly once.' }
-foreach ($size in @(12GB,16GB,24GB)) {
-    $m.hardware.gpu_mem_total = $size
-    $m.hardware.gpu_mem_used = 1GB
-    if (Get-StrataResumeBlocker $m 28672) { throw 'A free GPU should be usable.' }
-    $m.hardware.gpu_mem_used = 3GB
-    if (!(Get-StrataResumeBlocker $m 28672)) { throw 'Insufficient VRAM.' }
+if ($unloads -ne 2) { throw 'Unexpected calls after game exit.' }
+
+# Run the actual supervisor with no hybrid manifest or machine-specific settings.
+# Substitute only process detection, HTTP, elapsed time and the setup command.
+& {
+    $fixture = New-Item -ItemType Directory -Path (Join-Path $TestRoot 'game login')
+    $watcher = Join-Path $fixture.FullName 'Start-StrataBackground.ps1'
+    Copy-Item (Join-Path $PSScriptRoot 'Start-StrataBackground.ps1') $watcher
+    $helper = Join-Path $fixture.FullName 'Strata-GameMode.ps1'
+    Copy-Item (Join-Path $PSScriptRoot 'Strata-GameMode.ps1') $helper
+    Add-Content $helper 'function Get-RunningGame { if ($scenario.play) { return "test game" } }'
+    Set-Content (Join-Path $fixture.FullName 'Setup-Strata.ps1') 'param([switch]$RuntimeOnly) if ($RuntimeOnly) { $scenario.starts++; $scenario.server=$true; $scenario.loaded=$true }'
+    $scenario = @{starts=0; unloads=0; loads=0; server=$false; loaded=$false; play=$false}
+    function Start-Transcript {}
+    function Stop-Transcript {}
+    function Start-Sleep { throw 'tick complete' }
+    function Invoke-RestMethod($Method,$Uri) {
+        switch ($Uri) {
+            'http://127.0.0.1:11434/api/version' { return @{version='test'} }
+            'http://127.0.0.1:11436/health' { return @{service='ollamaforge-strata-bridge';contextPolicy='desktop-v1';desktopControl='native-v1'} }
+            'http://127.0.0.1:8080/health' {
+                if (!$scenario.server) { return }
+                return @{service='strata';model=$h.model;max_context=131072;loaded=$scenario.loaded}
+            }
+            'http://127.0.0.1:8080/metrics' {
+                $state = if ($scenario.loaded) { 'idle' } else { 'unloaded' }
+                return @{live=@{state=$state;queued=0}}
+            }
+            'http://127.0.0.1:8080/v1/unload?wait=0' {
+                $scenario.unloads++; $scenario.loaded=$false
+                return @{status='unloaded'}
+            }
+            default { $scenario.loads++; throw "Unexpected HTTP $Uri" }
+        }
+    }
+    function Invoke-WatcherTick {
+        try { & $watcher } catch { if ($_.Exception.Message -ne 'tick complete') { throw } }
+    }
+    $originalLocal = $env:LOCALAPPDATA
+    try {
+        $env:LOCALAPPDATA = $fixture.FullName
+        Invoke-WatcherTick
+        if ($scenario.starts) { throw 'Login started the model without a request.' }
+        & $watcher -Once
+        if (!$scenario.loaded -or $scenario.starts -ne 1) { throw 'Explicit local launch failed.' }
+        $scenario.play=$true
+        Invoke-WatcherTick
+        $scenario.play=$false
+        Invoke-WatcherTick
+        $scenario.server=$false
+        Invoke-WatcherTick
+        if ($scenario.unloads -ne 1 -or $scenario.starts -ne 1 -or $scenario.loaded -or $scenario.loads) {
+            throw 'The model must stay unloaded even if its service exits after gaming.'
+        }
+    } finally { $env:LOCALAPPDATA = $originalLocal }
 }
-$m.hardware.ram_total = 96GB
-$m.hardware_static = @{gpu_count=2}
-$m.hardware.gpus = @(@{mem_total=24GB;mem_used=1GB},@{mem_total=12GB;mem_used=2GB})
-if (!(Get-StrataResumeBlocker $m 49152)) { throw 'Ignored the second GPU.' }
-$m.hardware.gpus[1].mem_used = 1GB
-if (Get-StrataResumeBlocker $m 49152) { throw 'Free desktop GPUs were blocked.' }
-$m.hardware.gpus = @()
-if (!(Get-StrataResumeBlocker $m 49152)) { throw 'Missing multi-GPU telemetry must not start a load.' }
-Write-Host 'PASS: game pause, cooldown, idle-only unload, RAM/VRAM checks, multi-GPU and exact resume.'
+Write-Host 'PASS: clean login defers model, explicit cold start works, game unload never schedules a reload.'
