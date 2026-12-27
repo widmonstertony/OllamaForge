@@ -270,6 +270,12 @@ npm run deploy:strata-abliterated
 
 ### 其他 Strata 命令
 
+**Windows 游戏自动释放显存** 随 `npm run deploy:strata-abliterated` 安装。已经装好 IQ3_S 128K 的机器可运行 `npm run startup:strata`。已有后台任务的机器拉取更新后，注销并重新登录 Windows 即可加载新版监控和网关。
+
+监控每 5 秒检查 Windows Game DVR 记录的程序路径、已知游戏进程和启动器信号。识别到游戏后，等本地请求和队列清空，再用 Strata 的 `/v1/unload` 卸载模型。最后一个游戏退出 45 秒后，根据 Strata 报告的各张显卡占用、常驻专家内存和可用 RAM 决定何时恢复。原来就在待机的模型继续待机。日志在 `%LOCALAPPDATA%\OllamaForge\startup.log`。
+
+仅管理本仓库的 Windows Strata IQ3_S 128K 服务（8080），需要支持 `/v1/unload`、`/v1/load` 和硬件指标的 Strata。游戏期间 Codex 暂停向该模型发送新请求，云端照常使用。直接访问 8080 的其他客户端仍可能主动唤醒模型。独立的 Ollama 和 Qwen4 Compact 不受此功能控制。
+
 ~~~powershell
 npm run check:strata
 npm run download:strata -- -EnableStartup

@@ -11,6 +11,12 @@ param(
     [string]$DataDirectory
 )
 $ErrorActionPreference = 'Stop'
+if ($RuntimeOnly -and !$InfrastructureOnly) {
+    . (Join-Path $PSScriptRoot 'Strata-GameMode.ps1')
+    if ((Test-StrataGameLease) -or (Get-RunningGame)) {
+        throw 'Local Strata is paused for a game. Cloud Codex remains available.'
+    }
+}
 if (($Abliterated -and -not $Install) -or ($ModelDirectory -and -not $Abliterated)) { throw 'Use -Install -Abliterated for SC117 model deployment.' }
 if ($Abliterated) {
     $installReceipt = Join-Path $PSScriptRoot '.runtime\strata-sc117-install.json'

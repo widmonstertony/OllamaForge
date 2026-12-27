@@ -7,6 +7,7 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('of-runtime-' + [guid]::NewGui
 $physical = Join-Path $testRoot 'Local\Strata\runtime'
 New-Item -ItemType Directory -Path $physical -Force | Out-Null
 try {
+    & (Join-Path $PSScriptRoot 'test-strata-game.ps1') -TestRoot $testRoot
     $gpus = @(
         [pscustomobject]@{Index=2;Name='NVIDIA GeForce RTX 4090 Laptop GPU';MemoryMiB=16376;Uuid='GPU-laptop'},
         [pscustomobject]@{Index=0;Name='NVIDIA GeForce RTX 4060 Laptop GPU';MemoryMiB=8192;Uuid='GPU-low'},

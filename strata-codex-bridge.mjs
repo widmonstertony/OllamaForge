@@ -1,4 +1,5 @@
 import http from 'node:http';
+import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -20,7 +21,9 @@ function decode(body, encoding) {
 
 // Only the exact Strata model goes to Strata. Everything else retains Ollama's
 // existing cloud/local routing. Never send the user's cloud credentials to Strata.
-export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080', ollamaBase = 'http://127.0.0.1:11434', startOnDemand } = {}) {
+export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080', ollamaBase = 'http://127.0.0.1:11434', startOnDemand,
+  gameLease = process.platform === 'win32' && strataBase === 'http://127.0.0.1:8080'
+    ? new URL('./.runtime/strata-game.pause', import.meta.url) : null } = {}) {
   let lastContext = null;
   let starting, validatedAt = 0;
   const probe = async () => {
@@ -63,6 +66,12 @@ export function startBridge({ port = 11436, strataBase = 'http://127.0.0.1:8080'
       let parsed = decoded.length ? JSON.parse(decoded) : null;
       const local = parsed?.model === STRATA_MODEL;
       if (local) {
+        if (gameLease) {
+          const age = Date.now() - fs.statSync(gameLease, { throwIfNoEntry: false })?.mtimeMs;
+          if (age >= 0 && age < 30000) {
+            return json(409, { error: { type: 'game_paused', message: 'Strata is paused for a game. Retry after exit or select a cloud model.' } });
+          }
+        }
         const before = describeContext(parsed);
         if (process.env.OLLAMAFORGE_STRATA_CONTEXT !== 'off') parsed = optimizeContext(parsed);
         lastContext = { at: new Date().toISOString(), before, after: describeContext(parsed), reasoningBudget: parsed.reasoning_budget_tokens ?? null };

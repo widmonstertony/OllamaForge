@@ -308,6 +308,20 @@ npm run restart:strata
 npm run startup:strata:disable
 ~~~
 
+**Automatic VRAM release for Windows games** is included in `npm run deploy:strata-abliterated`.
+For an installed IQ3_S 128K preset, use `npm run startup:strata`. After updating an
+existing supervisor and gateway, sign out of Windows and back in to reload them.
+The supervisor checks Game DVR executable paths, known games and the launcher
+signal every five seconds. It waits for active and queued work to finish before
+unloading weights. After 45 seconds without games, it checks each selected GPU
+and available RAM against the model's expert arena before restoring a previously
+loaded model. Standby stays idle. See `%LOCALAPPDATA%\OllamaForge\startup.log`.
+
+Requires Strata hardware metrics and `/v1/unload` and `/v1/load` on the Windows
+IQ3_S 128K service (8080). Codex locally pauses requests to this model while
+cloud requests continue. Other clients accessing 8080 directly can still wake
+the model. Standalone Ollama and Qwen4 Compact are outside this supervisor.
+
 Download is explicit and needs compatible NVIDIA hardware, sufficient RAM and SSD
 space. Existing runtime, preset and login tasks are preserved. Setup configures
 only the local profile. Strata requests use the existing loopback bridge;

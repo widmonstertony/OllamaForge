@@ -34,10 +34,11 @@ const mock = (route) => http.createServer(async (req, res) => {
 const local = mock('strata').listen(0, '127.0.0.1');
 const cloud = mock('gateway').listen(0, '127.0.0.1');
 await Promise.all([once(local, 'listening'), once(cloud, 'listening')]);
-const bridge = startBridge({ port: 0, strataBase: `http://127.0.0.1:${local.address().port}`, ollamaBase: `http://127.0.0.1:${cloud.address().port}` });
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ollamaforge-strata-test-'));
+const gameLease = path.join(work, 'strata-game.pause');
+const bridge = startBridge({ port: 0, gameLease, strataBase: `http://127.0.0.1:${local.address().port}`, ollamaBase: `http://127.0.0.1:${cloud.address().port}` });
 await once(bridge, 'listening');
 const base = `http://127.0.0.1:${bridge.address().port}`;
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ollamaforge-strata-test-'));
 try {
   const health = await fetch(`${base}/health`).then(r => r.json());
   assert.equal(health.contextPolicy, 'desktop-v1');
@@ -54,6 +55,11 @@ try {
   assert.deepEqual(JSON.parse(seen[0].body).tools, payload.tools);
   assert.equal(JSON.parse(seen[0].body).store, false);
 
+  fs.writeFileSync(gameLease, 'paused');
+  const paused = await fetch(base + '/api/codex/v1/responses', { method: 'POST', body: JSON.stringify(payload) });
+  assert.equal(paused.status, 409);
+  assert.equal((await paused.json()).error.type, 'game_paused');
+  assert.equal(seen.length, 1, 'Do not wake the model or fall back to a cloud provider during a game.');
   const cloudBody = Buffer.from(JSON.stringify({ model: 'gpt-new-from-native-catalog', reasoning: { effort: 'high' }, tools: [{ type: 'namespace', name: 'mcp__codex_apps__sites', tools: [{ type: 'function', name: 'get_site' }] }], input: [{ type: 'function_call_output', call_id: 'cloud_test', output: 'cloud output '.repeat(4000) }] }));
   const cloudResponse = await fetch(`${base}/api/codex/v1/responses?client_version=1`, { method: 'POST', headers: { authorization: 'Bearer cloud-token', 'chatgpt-account-id': 'cloud-account', 'content-type': 'application/json' }, body: cloudBody });
   assert.equal((await cloudResponse.json()).route, 'gateway');
@@ -61,6 +67,7 @@ try {
   assert.equal(seen[1].headers['chatgpt-account-id'], 'cloud-account');
   assert.deepEqual(seen[1].body, cloudBody);
   assert.equal(seen[1].url, '/api/codex/v1/responses?client_version=1');
+  fs.utimesSync(gameLease, new Date(0), new Date(0)); // a stale marker must not block local work
   const stream = await fetch(`${base}/api/codex/v1/responses`, { method: 'POST', headers: { accept: 'text/event-stream', 'content-type': 'application/json' }, body: JSON.stringify(payload) });
   assert.match(await stream.text(), /event: response.completed/);
   reportedModel = 'qwen3.8-flash-next-iq2_xs';
