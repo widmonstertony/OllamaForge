@@ -18,6 +18,7 @@ import {
   buildExtractiveSummary,
   shouldAutoContinueAssistant,
   latestTurnAssistantEvent,
+  normalizeRecoverableMaxTokens,
 } from './deepseek-compaction.mjs';
 import { preserveHarnessWork } from './deepseek-recovery.mjs';
 import { apply as verifyMigration, completedSessionSnapshot } from './deepseek-migrate-session.mjs';
@@ -449,6 +450,30 @@ const mockLog = [
 const mockSession = { seq: mockLog.length, eventAt: idx => mockLog[idx] };
 assert.equal(latestTurnAssistantEvent(mockSession, 4)?.data.message.content[0].text, 'latest');
 assert.equal(latestTurnAssistantEvent(mockSession, 5), null);
+
+// Prevent DSH's sticky turnEnds='max-tokens' from killing a turn after auto-continue.
+{
+  let marked = 0;
+  const rewritten = await Array.fromAsync(normalizeRecoverableMaxTokens(async function* () {
+    yield { type: 'reasoning-delta', index: 0, text: 'deep thought' };
+    yield { type: 'finish', reason: { kind: 'max-tokens' } };
+  }(), () => true, () => { marked++; }));
+  assert.equal(marked, 1);
+  assert.deepEqual(rewritten.at(-1), { type: 'finish', reason: { kind: 'stop' } });
+
+  let toolMarked = 0;
+  const withTool = await Array.fromAsync(normalizeRecoverableMaxTokens(async function* () {
+    yield { type: 'tool-call-delta', index: 0, name: 'bash', argumentsDelta: '{' };
+    yield { type: 'finish', reason: { kind: 'max-tokens' } };
+  }(), () => true, () => { toolMarked++; }));
+  assert.equal(toolMarked, 0);
+  assert.deepEqual(withTool.at(-1), { type: 'finish', reason: { kind: 'max-tokens' } });
+
+  const exhausted = await Array.fromAsync(normalizeRecoverableMaxTokens(async function* () {
+    yield { type: 'finish', reason: { kind: 'max-tokens' } };
+  }(), () => false));
+  assert.deepEqual(exhausted.at(-1), { type: 'finish', reason: { kind: 'max-tokens' } });
+}
 
 selection.provider = 'ollamaforge-local';
 class OmittingSummary {

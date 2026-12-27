@@ -5,7 +5,7 @@
     "id": "swift-1.5-qwen3.8-flash-next-abliterated-sushi-2.75bpw-128k",
     "name": "Qwen3.8 Flash Next · Swift 1.5 Abliterated · 2.75bpw · Sushi + MTP · 128K · 本地",
     "contextWindow": 131072,
-    "maxTokens": 16384,
+    "maxTokens": 24576,
     "input": [
       "text"
     ],

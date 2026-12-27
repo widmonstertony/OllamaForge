@@ -10,6 +10,21 @@ const SUMMARY_IDLE_MS = 180000;
 const SUMMARY_LIMIT_MS = 600000;
 const MAX_CONSECUTIVE_AUTO_CONTINUES = 3;
 
+export async function* normalizeRecoverableMaxTokens(stream, allowRewrite, onTruncated) {
+  let sawToolCall = false;
+  for await (const chunk of stream) {
+    if (chunk?.type === 'tool-call-delta' || (chunk?.type === 'block-end' && chunk.block?.type === 'tool-call')) {
+      sawToolCall = true;
+    }
+    if (chunk?.type === 'finish' && chunk.reason?.kind === 'max-tokens' && !sawToolCall && allowRewrite()) {
+      onTruncated?.();
+      yield { ...chunk, reason: { kind: 'stop' } };
+      continue;
+    }
+    yield chunk;
+  }
+}
+
 export function shouldAutoContinueAssistant(event, maxTokens) {
   if (!event || event.type !== 'assistant/message') return null;
   const blocks = event.data?.message?.content;
@@ -524,35 +539,51 @@ export async function apply(ctx, config) {
   const { BasicCompactionEngine } = await import(pathToFileURL(path.join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-compaction-basic', 'lib', 'index.js')).href);
   const llm = await import(pathToFileURL(path.join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-llm', 'lib', 'index.js')).href);
   const { createUserMessage } = llm;
-  const autoContinueCounts = new WeakMap();
+  const autoContinueCounts = new Map();
+  const truncatedSessions = new Set();
   const { GuardedCompaction, backoff, budget } = localCompactionBindings(ctx, BasicCompactionEngine, llm, config);
-  ctx.on('llm/stream', GuardedCompaction.observeStream);
+  ctx.on('llm/stream', (options, next) => {
+    const stream = GuardedCompaction.observeStream(options, next);
+    if (options.purpose || !localProvider(options.provider) || !options.sessionId) return stream;
+    const id = options.sessionId;
+    return normalizeRecoverableMaxTokens(
+      stream,
+      () => (autoContinueCounts.get(id) ?? 0) < MAX_CONSECUTIVE_AUTO_CONTINUES,
+      () => truncatedSessions.add(id),
+    );
+  });
   await ctx.plugin(GuardedCompaction, config);
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle') {
       backoff.clear(agent.session);
-      autoContinueCounts.delete(agent.session);
+      autoContinueCounts.delete(agent.session.id);
+      truncatedSessions.delete(agent.session.id);
     }
   });
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'tool/call') autoContinueCounts.delete(session);
+    if (event.type === 'tool/call') {
+      autoContinueCounts.delete(session.id);
+      truncatedSessions.delete(session.id);
+    }
   });
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     if (signal?.aborted || isShellLoopWrapUp(signal)) return;
     const current = await budget(agent, signal);
     if (!current) return;
+    const id = agent.session.id;
+    const wasTruncated = truncatedSessions.delete(id);
     const last = latestTurnAssistantEvent(agent.session, turn);
-    const reason = shouldAutoContinueAssistant(last, current.output);
+    const reason = shouldAutoContinueAssistant(last, current.output) ?? (wasTruncated ? 'max-tokens' : null);
     if (!reason) {
-      autoContinueCounts.delete(agent.session);
+      autoContinueCounts.delete(id);
       return;
     }
-    const count = autoContinueCounts.get(agent.session) ?? 0;
+    const count = autoContinueCounts.get(id) ?? 0;
     if (count >= MAX_CONSECUTIVE_AUTO_CONTINUES) {
       ctx.logger?.warn?.(`auto-continue limit (${MAX_CONSECUTIVE_AUTO_CONTINUES}) reached after ${reason}; allowing turn to close`);
       return;
     }
-    autoContinueCounts.set(agent.session, count + 1);
+    autoContinueCounts.set(id, count + 1);
     ctx.logger?.info?.(`auto-continuing local turn ${turn} (${reason}, attempt ${count + 1}/${MAX_CONSECUTIVE_AUTO_CONTINUES})`);
     agent.steer(createUserMessage({
       content: [{ type: 'text', text: autoContinuePrompt(reason) }],

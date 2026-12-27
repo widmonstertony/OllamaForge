@@ -23,9 +23,9 @@ export function serverArgs(home) {
   return ['serve', '--model', path.join(home, '.sushi', 'models', repo),
     '--alias', flash, '--host', host, '--port', '11442',
     '--ctx-size', String(selector.contextWindow), '--max-tokens', String(selector.maxTokens),
-    '--mtp', '--kv-quant', '8', '--mtp-head-kv-quant', '--qwen-gdn', '16',
-    '--max-concurrent', '1', '--timeout', '1200', '--gpu-warm-secs', '0',
-    '--prefix-cache-disk', '6GB', '--log-file', 'off', '--memory-budget-gb', '43',
+    '--mtp', '--kv-quant', '4', '--mtp-head-kv-quant', '--qwen-gdn', '16',
+    '--max-concurrent', '1', '--timeout', '1200', '--gpu-warm-secs', '60',
+    '--prefix-cache-mem', '1GB', '--prefix-cache-disk', '6GB', '--log-file', 'off',
     '--prefill-chunk-max', '2048', '--preserve-thinking', 'off', '--no-vision', '--no-prevent-sleep', '--no-update-check'];
 }
 
@@ -197,7 +197,7 @@ export function prepareRequest(managed, { route, body }) {
   return { model };
 }
 
-export function createRouter(managed, runner = sushiRunner(managed), send = forward, idleMs = 120000,
+export function createRouter(managed, runner = sushiRunner(managed), send = forward, idleMs = 900000,
   worker = harnessWorker({ folder: dir, flash, sushiArgs: serverArgs(os.homedir()) }),
   sharedModels = systemModels, routing) {
   const waiting = new Set();
@@ -354,7 +354,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       runRouter(request => prepareRequest(managed, request));
     } else {
       const service = supervise({ script, launchd: process.ppid === 1, port: 11441,
-        createServer: routing => createRouter(managed, undefined, forward, 120000, undefined, systemModels, routing) });
+        createServer: routing => createRouter(managed, undefined, forward, 900000, undefined, systemModels, routing) });
       for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => service.close());
       await service.done;
     }

@@ -5,6 +5,55 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const name = 'ollamaforge-native-computer';
 export const inject = ['computerUse', 'tools', 'systemPrompt', 'browserUse'];
 
+const DESKTOP_TOOLS = new Set([
+  'list_apps', 'list_windows', 'launch_app', 'get_window_state', 'verify_state',
+  'bring_to_front', 'click', 'double_click', 'type_text', 'press_key', 'hotkey',
+  'set_value', 'scroll', 'drag', 'invoke_menu',
+]);
+const NATIVE_BROWSER_TOOLS = new Set([
+  'browser_prepare', 'get_browser_state', 'browser_navigate', 'browser_click',
+  'browser_type', 'browser_dialog',
+]);
+
+export function compactNativeDescription(text, maxLen = 180) {
+  if (typeof text !== 'string') return text;
+  const compact = text.replace(/\s+/g, ' ').trim();
+  if (compact.length <= maxLen) return compact;
+  const firstSentence = /^(.+?[.!?。])(?:\s|$)/.exec(compact);
+  if (firstSentence && firstSentence[1].length <= maxLen) return firstSentence[1];
+  return `${compact.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+export function compactNativeToolSchema(schema) {
+  if (Array.isArray(schema)) return schema.map(compactNativeToolSchema);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out = {};
+  const dropped = new Set();
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'description' && typeof value === 'string') {
+      out[key] = compactNativeDescription(value, 110);
+    } else if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+      const props = {};
+      for (const [propKey, propVal] of Object.entries(value)) {
+        if (propVal && typeof propVal === 'object' && typeof propVal.description === 'string' && /\bDEPRECATED\b/.test(propVal.description)) {
+          dropped.add(propKey);
+          continue;
+        }
+        props[propKey] = compactNativeToolSchema(propVal);
+      }
+      out[key] = props;
+    } else if (value && typeof value === 'object') {
+      out[key] = compactNativeToolSchema(value);
+    } else {
+      out[key] = value;
+    }
+  }
+  if (dropped.size && Array.isArray(out.required)) {
+    out.required = out.required.filter(field => !dropped.has(field));
+  }
+  return out;
+}
+
 // The upstream MCP text projection omits structuredContent. Native actions
 // require its exact per-snapshot handles; never invent handles from indices.
 export function projectNativeResult(result) {
@@ -50,13 +99,17 @@ export async function apply(ctx, config = {}) {
   try {
     driver = CuaDriver.create(undefined);
     const catalog = JSON.parse(await driver.listToolsJson());
+    const allowed = new Set([...DESKTOP_TOOLS, ...(config.nativeBrowser ? NATIVE_BROWSER_TOOLS : [])]);
     const names = new Set();
     for (const tool of catalog.tools) {
+      if (!allowed.has(tool.name)) continue;
       const publicName = `cua_driver_native__${tool.name}`;
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(publicName) || names.has(publicName)) throw new Error('Invalid native driver catalog.');
       names.add(publicName);
+      const description = compactNativeDescription(tool.description ?? '', 180)
+        + (tool.name === 'get_window_state' ? ' Defaults max_elements to 80 when omitted.' : '');
       ctx.tools.register(createMcpToolDefinition(ctx, {
-        name: publicName, rawName: tool.name, description: (tool.description ?? '') + (tool.name === 'get_window_state' ? '\nOllamaForge defaults max_elements to 80 when omitted; request a larger bound or query explicitly when needed.' : ''), inputSchema: tool.inputSchema, outputSchema: tool.outputSchema,
+        name: publicName, rawName: tool.name, description, inputSchema: compactNativeToolSchema(tool.inputSchema), outputSchema: tool.outputSchema,
         async call(args, execution) {
           const signal = AbortSignal.any([execution.signal, lifetime.signal]);
           signal.throwIfAborted();

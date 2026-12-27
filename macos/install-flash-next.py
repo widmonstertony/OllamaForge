@@ -24,8 +24,8 @@ FLASH = SPEC['selector']
 PACK = HOME / '.sushi/models' / SPEC['repo']
 RUNTIME = ROOT / '.runtime/flash-next'
 SUPPORT = HOME / 'Library/Application Support/OllamaForge'
-ENGINE = 'https://github.com/beamivalice/sushi/releases/download/v1.11.1/sushi-bin-macos-arm64.tar.gz'
-ARCHIVE_SHA = '59a9bc77510776c94e036b398db512e4e28d43cb658728d301c2bfe11578f285'
+ENGINE = 'https://github.com/beamivalice/sushi/releases/download/v1.11.2/sushi-bin-macos-arm64.tar.gz'
+ARCHIVE_SHA = 'c2ca20192ddb20eb2917ee4469984d9231edc72054732ef9be3ae68cea81b4c5'
 PROVIDER = 'ollamaforge_local'
 ROUTER = 'http://127.0.0.1:11441'
 CATALOG = 'http://127.0.0.1:11440/models'
@@ -200,7 +200,7 @@ def install():
     if platform.system() != 'Darwin' or platform.machine() != 'arm64' or not shutil.which('node'):
         raise RuntimeError('Use Apple Silicon macOS and a supported Node.js installation.')
     if int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'])) < 64 * 2**30:
-        raise RuntimeError('The 43 GiB serving profile targets Macs with at least 64 GiB.')
+        raise RuntimeError('The resident Flash Next serving profile targets Macs with at least 64 GiB.')
     config = Path(os.environ.get('CODEX_HOME') or HOME / '.codex') / 'config.toml'
     original = config.read_bytes() if config.exists() else b''
     updated = provider_config(original.decode()).encode()
@@ -208,8 +208,8 @@ def install():
     if not installed:
         raise RuntimeError('Set up the local Ollama Harness first.')
     RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    archive = RUNTIME / 'sushi-1.11.1.tar.gz'
-    fetch(archive, ENGINE, 121909985, ARCHIVE_SHA)
+    archive = RUNTIME / 'sushi-1.11.2.tar.gz'
+    fetch(archive, ENGINE, 142400243, ARCHIVE_SHA)
     weights(False)
     router = SUPPORT / 'flash-next'
     directory = SUPPORT / 'codex-ollama-provider'

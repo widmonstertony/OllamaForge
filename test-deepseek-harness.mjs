@@ -1,7 +1,7 @@
 import { withToolView, projectLocalTools } from './deepseek-local-tools.mjs';
 import assert from 'node:assert/strict';
-import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConnection, buildHarnessPatch, auditControlEvents, withDefaultHarnessLocale, withoutTurnOverlay } from './deepseek-harness.mjs';
-import { projectNativeResult } from './deepseek-native-provider.mjs';
+import { parseHarnessArgs, resolveHarnessOptions, validateLocalURL, discoverConnection, buildHarnessPatch, auditControlEvents, withDefaultHarnessLocale, withoutTurnOverlay, rewriteTimeContextTree, LOCAL_TIME_CONTEXT_REFRESH_MS } from './deepseek-harness.mjs';
+import { projectNativeResult, compactNativeDescription, compactNativeToolSchema } from './deepseek-native-provider.mjs';
 import { selectTools, toolPresentation } from './deepseek-strata-tools.mjs';
 import { createRestartHandler } from './deepseek-restart-guard.mjs';
 import { INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
@@ -426,4 +426,28 @@ assert.deepEqual(wrapUp, { input: [] });
 assert.deepEqual(filtered, responses);
 assert.equal(projectLocalTools(JSON.stringify(chat)), JSON.stringify(chat));
 assert.equal(writeSchema.parameters.required, undefined);
+const presetWithTime = {
+  id: 'preset-standard',
+  config: {
+    plugins: [
+      { id: 'time-context', name: '@deepseek-ai/dsh-time-context' },
+      { id: 'other', name: '@deepseek-ai/dsh-other' },
+    ],
+  },
+};
+const tunedPreset = rewriteTimeContextTree(presetWithTime);
+assert.equal(tunedPreset.config.plugins[0].config.refreshIntervalMs, LOCAL_TIME_CONTEXT_REFRESH_MS);
+assert.equal(tunedPreset.config.plugins[1].config, undefined);
+assert.equal(compactNativeDescription('Click against a target pid. ' + 'x'.repeat(300)), 'Click against a target pid.');
+const compactedCua = compactNativeToolSchema({
+  type: 'object',
+  properties: {
+    capture_mode: { type: 'string', description: 'DEPRECATED and ignored.' },
+    pid: { type: 'integer', description: 'Target process id. ' + 'y'.repeat(200) },
+  },
+  required: ['pid'],
+});
+assert.equal('capture_mode' in compactedCua.properties, false);
+assert.equal(compactedCua.properties.pid.description, 'Target process id.');
+assert.deepEqual(compactedCua.required, ['pid']);
 console.log('PASS: Concurrent local tool schemas and text-only wrap-up stay isolated across adapter requests.');

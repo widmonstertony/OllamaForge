@@ -9,7 +9,7 @@ import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS,
 import { webTimeoutPatch } from './deepseek-stall.mjs';
 import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 
-export const DSH_VERSION = '0.3.0-rc.4';
+export const DSH_VERSION = '0.4.0-rc.1';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const RUNTIME = path.join(ROOT, '.runtime', 'deepseek-harness');
@@ -291,6 +291,9 @@ async function ensureInstalled() {
   if (!npm) throw new Error('Cannot find npm-cli.js beside Node. Run this command through npm run connect:deepseek.');
   // Do not replace plugins under a running agent, even when only the version changed.
   if (fs.existsSync(SETTINGS)) await stopHarness({ onlyIfIdle: true });
+  // Clear stale lockfile/node_modules across DSH version bumps so peer-dep upgrades (e.g. cordis) resolve cleanly.
+  fs.rmSync(path.join(RUNTIME, 'package-lock.json'), { force: true });
+  fs.rmSync(path.join(RUNTIME, 'node_modules'), { recursive: true, force: true });
   run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...dependencies.map(([name, version]) => `${name}@${version}`)], { stdio: 'inherit' });
 }
 
@@ -354,6 +357,22 @@ export async function buildLaunchPatch(connection, { platform = process.platform
     provider: 'ollamaforge-local', model: extra.id, ...localCompactionPolicy(extra.contextWindow),
   });
   return entries;
+}
+
+// Mid-turn time-context injections emit a synthetic role:"user" message every
+// 10 minutes by default. With preserve_thinking=off on local Qwen templates,
+// each injection shifts last_query_index and strips prior <think> blocks,
+// wiping the KV prefix cache mid-turn. Keep step-1 injection while raising the
+// mid-turn refresh interval to 2 hours.
+export const LOCAL_TIME_CONTEXT_REFRESH_MS = 2 * 60 * 60 * 1000;
+
+export function rewriteTimeContextTree(value, refreshIntervalMs = LOCAL_TIME_CONTEXT_REFRESH_MS) {
+  if (Array.isArray(value)) return value.map(item => rewriteTimeContextTree(item, refreshIntervalMs));
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  if (value.id === 'time-context' && value.name === '@deepseek-ai/dsh-time-context') {
+    return { ...value, config: { ...value.config, refreshIntervalMs } };
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, rewriteTimeContextTree(child, refreshIntervalMs)]));
 }
 
 // The regular guard and compaction engine supersede the one-turn overlays at startup.
@@ -431,7 +450,7 @@ export async function connectHarness(options) {
   const replacement = { ...JSON.parse(patch).find(row => row.id === 'compaction-basic'),
     name: pathToFileURL(path.join(ROOT, 'deepseek-compaction.mjs')).href };
   const presets = webTree.filter(row => row.name === '@deepseek-ai/dsh-agent-preset')
-    .map(row => rewriteCompactionTree(row, replacement));
+    .map(row => rewriteTimeContextTree(rewriteCompactionTree(row, replacement)));
   if (!presets.some(row => row.config?.id === 'standard')) throw new Error('Cannot locate the standard Web preset; refusing incomplete context tuning.');
   for (const [profile, id, dependency] of [['headless', 'headless-runner', 'headlessStartup'], ['web', 'web-runtime', 'webStartup']]) {
     const guards = [
