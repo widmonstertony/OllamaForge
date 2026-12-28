@@ -408,11 +408,15 @@ latency.
 
 ## DeepSeek Harness with the same local model
 
-From this checkout, run:
+With a local service available, pull into the **existing checkout** and run the following command to upgrade and launch.
 
 ```sh
 npm run launch:deepseek
 ```
+
+For a new Windows installation of Qwen3.8 Flash Next IQ3_S 128K, run `npm run deploy:strata-abliterated`. This sets up the hardware-specific Strata preset, a 300-second idle timeout and the **DeepSeek + Strata** shortcut. Unloading completes on the next timer check. A Harness-only upgrade keeps existing Strata settings. Install Chrome on the target machine and verify GitHub CLI login with `gh auth status`.
+
+Both commands pin Harness and the desktop and Chrome plugins to **0.4.0-rc.1**. The installer stages and verifies the packages before checking for active Web tasks. If busy, retry after the task finishes. Failed profile validation rolls back the packages and configuration. Conversations, attachments, workspace selection and language preferences stay local to `.runtime/deepseek-harness`. A fresh clone does not transfer another computer's history or credentials.
 
 For Strata IQ3_S 128K, the default Harness sends a small initial tool catalog. The model uses `load_tools` to enable the `desktop` or `chrome` group, or individual tools, for subsequent steps. GitHub uses the existing shell and authenticated `gh` CLI. Session titles use the first message so the single GPU can serve the conversation immediately. An explicitly selected tool profile takes precedence.
 
@@ -555,6 +559,9 @@ the original session remains available. Migration requests and receipts stay in 
 ignored local runtime. Ordinary launches do not migrate other sessions.
 
 The Windows isolated shell must provision a directory grant and integrity label.
+Both `deploy:strata-abliterated` and `deploy:qwen4-deepseek` check the checkout
+on first install and apply the backed-up, owner-only repair below when needed.
+Existing Harness data or configuration skips this step.
 If the current user owns the project but initialization reports
 `grantWrite / SetNamedSecurityInfoW`, diagnose it with:
 

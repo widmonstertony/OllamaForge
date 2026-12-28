@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { installHarness } from './deepseek-install.mjs';
 import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
 import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 import { webTimeoutPatch } from './deepseek-stall.mjs';
@@ -279,22 +280,12 @@ function run(program, args, options = {}) {
   return result;
 }
 
-async function ensureInstalled() {
-  const dependencies = [...DSH_PACKAGES.map(name => [name, DSH_VERSION]), ['undici', UNDICI_VERSION]];
-  if (dependencies.every(([name, version]) => {
-    const manifest = path.join(RUNTIME, 'node_modules', name, 'package.json');
-    return fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest)).version === version;
-  }) && fs.existsSync(BIN)) return;
-  fs.mkdirSync(RUNTIME, { recursive: true });
+function installPackages(stage, dependencies) {
   const npm = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.resolve(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(file => file && fs.existsSync(file));
   if (!npm) throw new Error('Cannot find npm-cli.js beside Node. Run this command through npm run connect:deepseek.');
-  // Do not replace plugins under a running agent, even when only the version changed.
-  if (fs.existsSync(SETTINGS)) await stopHarness({ onlyIfIdle: true });
-  // Clear stale lockfile/node_modules across DSH version bumps so peer-dep upgrades (e.g. cordis) resolve cleanly.
-  fs.rmSync(path.join(RUNTIME, 'package-lock.json'), { force: true });
-  fs.rmSync(path.join(RUNTIME, 'node_modules'), { recursive: true, force: true });
-  run(process.execPath, [npm, 'install', '--prefix', RUNTIME, '--no-audit', '--no-fund', '--save-exact', ...dependencies.map(([name, version]) => `${name}@${version}`)], { stdio: 'inherit' });
+  run(process.execPath, [npm, 'install', '--prefix', stage, '--no-audit', '--no-fund', '--save-exact', '--package-lock',
+    ...dependencies.map(([name, version]) => `${name}@${version}`)], { stdio: 'inherit' });
 }
 
 function environment() {
@@ -399,8 +390,6 @@ export async function connectHarness(options) {
   }
   if (options['tool-profile']) connection.toolProfile = options['tool-profile'];
   if (options['browser-mode']) connection.browserMode = options['browser-mode'];
-  await ensureInstalled();
-  fs.mkdirSync(HOME, { recursive: true });
   const previous = fs.existsSync(SETTINGS) ? JSON.parse(fs.readFileSync(SETTINGS)) : {};
   const workspace = resolveProjectWorkspace(options.workspace ?? previous.workspace ?? ROOT);
   // JSON is valid YAML; no shared ~/.dsh profile, credential or Codex config is edited.
@@ -424,8 +413,22 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
   const inferenceURL = JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers[PRIMARY_LOCAL_PROVIDER].baseURL;
   const settings = JSON.stringify({ ...connection, inferenceURL, port: options.port, workspace, sourceHash }, null, 2) + '\n';
-  if ((fs.existsSync(PATCH) && fs.readFileSync(PATCH, 'utf8') !== patch) ||
-      (fs.existsSync(SETTINGS) && fs.readFileSync(SETTINGS, 'utf8') !== settings)) await stopHarness({ onlyIfIdle: true });
+  const dependencies = [...DSH_PACKAGES.map(name => [name, DSH_VERSION]), ['undici', UNDICI_VERSION]];
+  const stop = () => stopHarness({ onlyIfIdle: true });
+  await installHarness(RUNTIME, dependencies, {
+    install: installPackages, stop,
+    async configure(upgraded) {
+      if (!upgraded && fs.existsSync(SETTINGS) && (fs.readFileSync(SETTINGS, 'utf8') !== settings ||
+          !fs.existsSync(PATCH) || fs.readFileSync(PATCH, 'utf8') !== patch)) await stop();
+      writeHarnessProfiles(patch, settings, workspace);
+    },
+  });
+  console.log(`Connected DeepSeek Harness ${DSH_VERSION}: ${connection.model}, ${connection.contextWindow} tokens, ${connection.baseURL}`);
+  return connection;
+}
+
+function writeHarnessProfiles(patch, settings, workspace) {
+  fs.mkdirSync(HOME, { recursive: true });
   fs.writeFileSync(PATCH, patch);
   fs.writeFileSync(SETTINGS, settings);
   const require = createRequire(path.join(RUNTIME, 'package.json'));
@@ -497,8 +500,14 @@ export async function connectHarness(options) {
       !entries.some(row => row.id === 'ollamaforge-headless-compaction' && row.name === replacement.name)) {
     throw new Error('Harness did not compose the local compaction engine.');
   }
-  console.log(`Connected DeepSeek Harness ${DSH_VERSION}: ${connection.model}, ${connection.contextWindow} tokens, ${connection.baseURL}`);
-  return connection;
+  const web = run(process.execPath, harnessArgs('web', ['--dump-config']), { env: environment(), maxBuffer: 8 * 1024 * 1024 }).stdout;
+  const webEntries = yaml.load(web, { schema });
+  for (const row of JSON.parse(patch).flatMap(entry => entry.insert ?? [])) {
+    if (![entries, webEntries].every(profile => profile.some(plugin =>
+      plugin.id === row.id && plugin.name === row.name && !plugin.disabled))) {
+      throw new Error(`Missing Harness plugin in Web or headless profile: ${row.id}`);
+    }
+  }
 }
 
 export function serveHarness() {
@@ -590,7 +599,7 @@ async function prepareIdleRestart(pid) {
       const probe = await fetch('http://127.0.0.1:' + settings.port, { signal: AbortSignal.timeout(10000) });
       await probe.body?.cancel();
     } catch (error) {
-      if (error.cause?.code === 'ECONNREFUSED') return;
+      if (error.cause?.code === 'ECONNREFUSED') return false;
       throw new Error('Cannot verify whether Harness is idle; retry after its tasks finish.', { cause: error });
     }
   }
@@ -613,7 +622,7 @@ async function prepareIdleRestart(pid) {
 
 export async function stopHarness({ onlyIfIdle = false } = {}) {
   const pid = process.platform === 'win32' ? null : ownedUnixProcess();
-  if (onlyIfIdle && (pid || process.platform === 'win32')) await prepareIdleRestart(pid);
+  if (onlyIfIdle && (pid || process.platform === 'win32') && (await prepareIdleRestart(pid)) === false) return;
   if (process.platform === 'win32') windowsBackground(['-Stop']);
   else {
     if (!pid) return;

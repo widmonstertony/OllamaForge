@@ -4,7 +4,7 @@ $gamePaths = @{}
 $gameLease = Join-Path $PSScriptRoot '.runtime\strata-game.pause'
 $nextDiscovery = [datetime]::MinValue
 $resumeAt = [datetime]::MinValue
-$gameClients = @('vodka','darner','larp','victory','SB-Win64-Shipping','ForzaHorizon4','ForzaHorizon5','NeedForSpeedHeat','NeedForSpeedUnbound')
+$gameClients = @('vodka','darner','larp','victory','SB-Win64-Shipping','ForzaHorizon4','ForzaHorizon5','NeedForSpeedHeat','NeedForSpeedUnbound','StarRail')
 function Get-RunningGame {
     # Short-lived hint from the launcher, before GPU allocation starts.
     $pending = $null

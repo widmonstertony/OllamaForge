@@ -346,11 +346,15 @@ Git/GitHub Desktop 的 Git。Qwen 使用官方
 
 ## DeepSeek Harness 连接同一个本地模型
 
-在本仓库目录运行：
+已有本地服务的电脑在**原仓库目录**拉取更新后，运行以下命令即可升级并打开中文界面。
 
 ```sh
 npm run launch:deepseek
 ```
+
+Windows 新机首次部署 Qwen3.8 Flash Next IQ3_S 128K 可直接运行 `npm run deploy:strata-abliterated`。该命令按硬件配置 Strata，设置 300 秒闲置卸载并创建 **DeepSeek + Strata** 快捷方式。卸载在下一次定时检查时完成。单独升级 Harness 沿用本机的 Strata 设置。请在目标电脑上安装 Chrome，并用 `gh auth status` 确认 GitHub CLI 已登录。
+
+两个入口均使用 Harness **0.4.0-rc.1** 和同版本的电脑控制、Chrome 插件。升级器先在独立目录安装并核对版本，再检查 Web 任务是否空闲。任务运行中会保留原服务，结束后重试即可。新版配置验证失败时会回滚依赖和配置。对话、附件、工作区和语言偏好留在本机的 `.runtime/deepseek-harness` 中。新电脑拉取代码不会同步其他电脑上的对话或凭据。
 
 使用 Strata IQ3_S 128K 聊天时，Harness 默认先发送常用工具的参数。需要电脑或 Chrome 操作时，模型可通过 `load_tools` 加载 `desktop`、`chrome` 或指定工具，后续步骤沿用已加载的工具。GitHub 通过原有 shell 调用已登录的 `gh`。标题取自首条消息，因此单卡可以立即处理对话。此前明确选择的工具配置继续生效。
 
@@ -454,7 +458,9 @@ SHA-256，目标文件有冲突时先拒绝，不覆盖用户已有内容。`wor
 使用官方会话种子接口，在真实项目中创建继承完整事件历史的续接会话；原会话保留。
 迁移请求和校验记录只放在本机忽略提交的运行时目录，普通启动不会自动迁移其他会话。
 
-Windows 的隔离命令执行器需要为项目目录写入权限项和完整性标签。如果目录属于当前用户，
+Windows 的隔离命令执行器需要为项目目录写入权限项和完整性标签。首次运行
+`deploy:strata-abliterated` 或 `deploy:qwen4-deepseek` 时会先检查新仓库的目录权限，
+按需备份并补齐当前所有者的目录权限。已有 Harness 配置或数据的仓库跳过这一步。如果目录属于当前用户，
 但初始化时报 `grantWrite / SetNamedSecurityInfoW`，可先诊断：
 
 ```powershell

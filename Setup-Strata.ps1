@@ -39,6 +39,9 @@ function Test-Strata {
 $node = Resolve-OllamaForgeNode
 $hardware = if ($Install -or $CheckHardware) { Read-StrataHardwareProfile } else { $null }
 if ($CheckHardware) { $hardware | ConvertTo-Json; return }
+if ($Install -and $Abliterated -and -not $CheckRuntimePaths) {
+    & (Join-Path $PSScriptRoot 'Initialize-DeepSeekWorkspace.ps1')
+}
 $ollama = Resolve-OllamaForgeOllama
 Start-OllamaForgeGateway -Ollama $ollama -StateDirectory $stateDir
 $strata = Initialize-OllamaForgeStrata -SkipRuntimeRepair:$InfrastructureOnly

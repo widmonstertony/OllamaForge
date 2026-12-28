@@ -44,6 +44,8 @@ try {
     )) {
         $deployFixture = New-Item -ItemType Directory (Join-Path $testRoot ('Compact deploy ' + $case.Name))
         Copy-Item (Join-Path $PSScriptRoot 'Connect-DeepSeekQwen4.ps1') $deployFixture.FullName
+        Copy-Item (Join-Path $PSScriptRoot 'Initialize-DeepSeekWorkspace.ps1') $deployFixture.FullName
+        Copy-Item (Join-Path $PSScriptRoot 'Setup-Strata.ps1') $deployFixture.FullName
         if ($case.State) {
             $state = New-Item -ItemType Directory -Force (Join-Path $deployFixture.FullName '.runtime\deepseek-harness')
             $type = if ($case.State -eq 'home') { 'Directory' } else { 'File' }
@@ -52,6 +54,8 @@ try {
         if ($case.Fail) { New-Item -ItemType File (Join-Path $deployFixture.FullName 'deny-acl') | Out-Null }
         @'
 function Resolve-OllamaForgeNode { Join-Path $PSScriptRoot 'Test-Node.ps1' }
+function Read-StrataHardwareProfile { @{} }
+function Resolve-OllamaForgeOllama { throw 'Reached Strata prerequisites' }
 function Invoke-RestMethod { param($Uri,$TimeoutSec) @{service='strata';model='qwen4-35b-a3b-compact';max_context=131072} }
 '@ | Set-Content (Join-Path $deployFixture.FullName 'Strata-WindowsRuntime.ps1')
         @'
@@ -76,8 +80,20 @@ Add-Content (Join-Path $PSScriptRoot 'events.txt') 'install'
         catch { $failed = $true; if (-not $case.Fail -or $_.Exception.Message -ne 'Simulated access denied') { throw } }
         $events = (Get-Content (Join-Path $deployFixture.FullName 'events.txt')) -join ','
         if ($failed -ne $case.Fail -or $events -ne $case.Expected) { throw "Unexpected Compact deploy flow for $($case.Name): $events" }
+        if (-not $case.ServiceOnly) {
+            $eventFile = Join-Path $deployFixture.FullName 'events.txt'
+            Clear-Content -LiteralPath $eventFile
+            $result = ''
+            try { & (Join-Path $deployFixture.FullName 'Setup-Strata.ps1') -Install -Abliterated }
+            catch { $result = $_.Exception.Message }
+            $expectedResult = if ($case.Fail) { 'Simulated access denied' } else { 'Reached Strata prerequisites' }
+            $expectedEvents = if ($case.State) { '' } else { 'acl' }
+            if ($result -ne $expectedResult -or ((Get-Content $eventFile) -join ',') -ne $expectedEvents) {
+                throw "Unexpected Flash Next workspace setup for $($case.Name): $result"
+            }
+        }
     }
-    Write-Host 'PASS: Compact deploy checks directory permissions before installing and skips existing state and model-only startup.'
+    Write-Host 'PASS: Compact and Flash Next deployments check fresh workspace permissions and preserve existing state.'
     $hostFixture = Join-Path $testRoot ('Host with spaces '+[char]0x7528+[char]0x6237)
     New-Item -ItemType Directory -Path $hostFixture | Out-Null
     $probeSource = 'using System; using System.Runtime.InteropServices; public static class ConsoleProbe { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); }'

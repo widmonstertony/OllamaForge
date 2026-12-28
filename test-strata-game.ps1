@@ -20,6 +20,8 @@ Set-StrataGameLease $false
     if ((Get-RunningGame) -ne 'client') { throw 'Failed to recognize an exact game path.' }
     $script:sample = @{ProcessName='ForzaHorizon4'}
     if ((Get-RunningGame) -ne 'ForzaHorizon4') { throw 'Known game fallback failed.' }
+    $script:sample = @{ProcessName='StarRail'}
+    if ((Get-RunningGame) -ne 'StarRail') { throw 'Star Rail must be detected without a Game DVR entry.' }
 }
 
 $now = [datetime]::UtcNow.AddMinutes(-5)
