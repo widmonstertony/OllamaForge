@@ -71,7 +71,7 @@ const FALLBACK_COMPACTION_PROMPT = [
   '## Next Step',
   '## Critical Context',
   '',
-  'Preserve exact file paths, commands, error messages, identifiers, numeric values, and user corrections. Do not mention compaction or this prompt.',
+  'Preserve exact file paths, commands, error messages, identifiers, numeric values, and user corrections. Explicitly record which parts of the user request are ALREADY COMPLETED (with verified findings) versus STILL PENDING so the next model does not redo finished work. Do not mention compaction or this prompt.',
   '',
   '--- TRANSCRIPT ---',
 ].join('\n');
@@ -88,12 +88,17 @@ export function localCompactionPolicy(contextWindow) {
   };
 }
 
+function compactionOutputBudget(window, output) {
+  const cap = Math.min(8192, Math.floor(window / 16));
+  return Math.min(Number.isFinite(output) && output > 0 ? output : cap, cap);
+}
+
 export function hardCapacityTokens(window, output) {
-  return window - output - Math.min(2048, Math.floor(window / 32));
+  return window - compactionOutputBudget(window, output) - Math.min(2048, Math.floor(window / 32));
 }
 
 export function backoffStepTokens(window, output) {
-  return Math.min(4096, Math.max(512, Math.floor((window - output) / 32)));
+  return Math.min(4096, Math.max(512, Math.floor((window - compactionOutputBudget(window, output)) / 32)));
 }
 
 // Web presets isolate their own compaction service. Preserve their complete
@@ -171,6 +176,7 @@ export class CompactionBackoff {
     const previous = this.failures.get(session);
     return previous?.timedOut === true && tokens >= previous.tokens;
   }
+  hasFailure(session) { return this.failures.has(session); }
   clear(session) { this.failures.delete(session); }
   decision(session, tokens, window, output) {
     const previous = this.failures.get(session);
@@ -273,9 +279,36 @@ export function buildTranscriptPrompt(messages, maxChars = 120000) {
   return `${FALLBACK_COMPACTION_PROMPT}\n${body}`;
 }
 
+function extractCompactedSummaryBody(text) {
+  const end = text.lastIndexOf('</compacted-summary>');
+  if (end !== -1) {
+    const start = text.lastIndexOf('<compacted-summary>', end);
+    if (start !== -1) return text.slice(start + '<compacted-summary>'.length, end).trim();
+  }
+  return text.trim();
+}
+
+function extractPriorRequest(blocks, priorCheckpoint) {
+  const quoted = blocks.findLast(b => b?.type === 'text' && typeof b.text === 'string' && b.text.startsWith(REQUEST_HEADING));
+  if (quoted) {
+    const body = quoted.text.slice(REQUEST_HEADING.length).trim();
+    if (body) return body;
+  }
+  const section = priorCheckpoint.match(/## Primary Request and Intent\s*\n([\s\S]*?)(?:\n## |\s*$)/);
+  if (section) {
+    const lines = section[1]
+      .split('\n')
+      .map(line => line.replace(/^\s*-\s*/, '').trim())
+      .filter(line => line && line !== '(none)');
+    if (lines.length) return lines.join(' | ');
+  }
+  return '';
+}
+
 export function buildExtractiveSummary(messages, maxChars = 6000) {
   let regionChars = 0;
   let priorCheckpoint = '';
+  let priorRequest = '';
   const userRequests = [];
   const assistantTexts = [];
   const files = new Set();
@@ -293,9 +326,10 @@ export function buildExtractiveSummary(messages, maxChars = 6000) {
     if (message.role === 'user') {
       const text = blocks.filter(b => b?.type === 'text' && b.text).map(b => b.text).join('\n').trim();
       if (!text) continue;
-      const checkpoint = text.match(/<compacted-summary>([\s\S]*?)<\/compacted-summary>/);
       if (message.source?.kind === 'compact-checkpoint') {
-        priorCheckpoint = checkpoint?.[1].trim() ?? text;
+        priorCheckpoint = extractCompactedSummaryBody(text);
+        const extracted = extractPriorRequest(blocks, priorCheckpoint);
+        if (extracted) priorRequest = extracted;
       } else if (!isSyntheticUserMessage(message, text)) {
         userRequests.push(text);
       }
@@ -332,9 +366,9 @@ export function buildExtractiveSummary(messages, maxChars = 6000) {
   if (regionChars < 800) return null;
   const limit = Math.min(maxChars, Math.max(600, Math.floor(regionChars * 0.25)));
 
-  const selectedRequests = userRequests.length <= 4
-    ? userRequests
-    : [userRequests[0], ...userRequests.slice(-3)];
+  const selectedRequests = userRequests.length
+    ? (userRequests.length <= 4 ? userRequests : [userRequests[0], ...userRequests.slice(-3)])
+    : (priorRequest ? [priorRequest] : []);
   const recentFiles = [...files].slice(-20);
   const recentCommands = commands.slice(-12);
   const recentErrors = errors.slice(-5);
@@ -363,7 +397,7 @@ export function buildExtractiveSummary(messages, maxChars = 6000) {
     '- Continue directly from the retained recent messages and tool results below.',
     '',
     '## Critical Context',
-    ...(priorCheckpoint ? [`- Prior checkpoint excerpt: ${oneLine(priorCheckpoint, 900)}`] : ['- Earlier turns were condensed via deterministic fallback after local summarizer failure; re-read files if exact older details are needed.']),
+    ...(priorCheckpoint ? [`- Prior checkpoint excerpt: ${oneLine(priorCheckpoint, 1800)}`] : ['- Earlier turns were condensed via deterministic fallback after local summarizer failure; re-read files if exact older details are needed.']),
   ];
 
   let summary = sections.join('\n').trim();
@@ -385,7 +419,8 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
       if (current && backoff.decision(agent.session, current.tokens, current.window, current.output) !== 'attempt') return null;
       const atHard = current ? current.tokens >= hardCapacityTokens(current.window, current.output) : false;
       const state = { trigger, atHard, window: current?.window, output: current?.output, tokens: current?.tokens,
-        short: current && backoff.preferShortSummary(agent.session, current.tokens) };
+        short: current && backoff.preferShortSummary(agent.session, current.tokens),
+        hadFailure: backoff?.hasFailure?.(agent.session) ?? false };
       active.set(agent.session, state);
       try {
         const result = await super.compactIfNeeded(agent, trigger, signal);
@@ -424,12 +459,14 @@ export function createGuardedEngine(Base, budget, backoff, measure, fallback = {
         const current = await budget(agent, signal);
         state = { ...current, trigger: 'direct', atHard: current.tokens >= hardCapacityTokens(current.window, current.output) };
       }
-      // At capacity, skip another full-context request. A manual reduction
-      // can still try the model with the user's selected span.
+      // At capacity, skip another full-context request. If we have not already
+      // failed a summary attempt, try the bounded transcript summarizer first so
+      // a single large tool result does not force a lossy extractive fallback.
       signal?.throwIfAborted();
       const checkpoint = () => preserve(fallback.extractive?.(input, route) ?? localCheckpoint(input.messages, route));
-      if ((state.atHard && state.trigger !== 'manual') || state.trigger === 'context-overflow') return checkpoint();
-      const short = state.short && !!fallback.summarizeTranscript;
+      const skipFullContext = (state.atHard && state.trigger !== 'manual') || state.trigger === 'context-overflow';
+      if (skipFullContext && (!fallback.summarizeTranscript || state.hadFailure)) return checkpoint();
+      const short = (skipFullContext || state.short) && !!fallback.summarizeTranscript;
       const firstTokenMs = short ? SUMMARY_IDLE_MS : compactionFirstTokenMs(state.tokens ?? measure(agent.session).totalTokens);
       const deadline = summaryDeadline(signal, fallback.timeoutMs ?? firstTokenMs,
         fallback.timeoutMs ?? (short ? SUMMARY_IDLE_MS : SUMMARY_LIMIT_MS));

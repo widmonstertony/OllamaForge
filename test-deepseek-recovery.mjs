@@ -161,6 +161,8 @@ assert.equal(localCompactionPolicy(131072).headroomTokens, 8192);
 assert.equal(localCompactionPolicy(131072).maxTokens, 8192);
 assert.equal(localCompactionPolicy(65536).maxTokens, 4096);
 assert.equal(Math.floor(131072 * localCompactionPolicy(131072).thresholdRatio), 104857);
+assert.equal(hardCapacityTokens(131072, 24576), 120832, 'High turn maxTokens must not push compaction hard limit below the 80% trigger.');
+assert.ok(Math.floor(131072 * localCompactionPolicy(131072).thresholdRatio) + backoffStepTokens(131072, 24576) < hardCapacityTokens(131072, 24576));
 assert.throws(() => localCompactionPolicy(100));
 
 const migrationLog = zstdCompressSync(Buffer.from([
@@ -280,6 +282,31 @@ assert.ok(noVisibleReply);
 assert.doesNotMatch(noVisibleReply, /Secret internal reasoning/);
 assert.equal(buildExtractiveSummary([{ role: 'user', content: [{ type: 'text', text: 'tiny' }] }]), null);
 
+const chainedCheckpointMessages = [
+  {
+    role: 'user',
+    source: { kind: 'compact-checkpoint' },
+    content: [
+      {
+        type: 'text',
+        text: 'Preamble explaining <compacted-summary> and <recent-messages> tags.\n<compacted-summary>\n## Primary Request and Intent\n- Fix crash in NianticLabsPlugin\n\n## Current Work\n- Confirmed Choicy control test already completed.\n</compacted-summary>',
+      },
+      {
+        type: 'text',
+        text: 'Latest user request before this checkpoint (quoted):\nLocate the anti-tamper check in /tmp/NLP.bin and verify the fix.',
+      },
+    ],
+  },
+  { role: 'tool', content: [{ type: 'text', text: 'objdump output line\n'.repeat(200) }] },
+  { role: 'assistant', content: [{ type: 'text', text: 'Inspecting __ATAT__/__ATAD__ sections and init jump target 0x2524b8.' }] },
+];
+const chainedExtractive = buildExtractiveSummary(chainedCheckpointMessages);
+assert.ok(chainedExtractive);
+assert.match(chainedExtractive, /## Primary Request and Intent\n- Locate the anti-tamper check in \/tmp\/NLP\.bin/);
+assert.doesNotMatch(chainedExtractive, /## Primary Request and Intent\n- \(none\)/);
+assert.match(chainedExtractive, /Confirmed Choicy control test already completed/);
+assert.doesNotMatch(chainedExtractive, /Preamble explaining/);
+
 let primaryMode = 'empty-text';
 let tier2Calls = 0, tier3Calls = 0;
 class StubEngine {
@@ -335,13 +362,35 @@ fallbackTokens = 108000;
 await assert.rejects(() => fg.compactIfNeeded(localAgent, 'pressure'), /timed out/);
 assert.equal(tier2Calls, 2, 'Timeout must not trigger a second slow LLM request.');
 assert.equal(tier3Calls, 1, 'Timeout below hard limit defers before extractive fallback.');
-// At the hard limit use a checkpoint immediately, without another model request.
+// At the hard limit after a prior failure, use a checkpoint immediately without another model request.
 fallbackTokens = 121500;
 const r3 = await fg.compactIfNeeded(localAgent, 'pressure');
 assert.ok(r3.summary[0].text.includes('## Primary Request and Intent'));
 assert.equal(tier2Calls, 2);
 assert.equal(tier3Calls, 2);
 assert.equal(fallbackBackoff.decision(localAgent.session, fallbackTokens, 131072, 8192), 'attempt', 'Successful fallback clears backoff.');
+// A fresh jump past hard capacity (e.g. a large tool output) uses Tier 2 short LLM summary instead of jumping straight to extractive regex.
+let freshHardTier1 = 0, freshHardTier2 = 0;
+class FreshHardBase extends StubEngine {
+  async summarize() { freshHardTier1++; return { summary: [{ type: 'text', text: 'full' }] }; }
+}
+const FreshHardGuarded = createGuardedEngine(
+  FreshHardBase,
+  async () => ({ tokens: 121500, window: 131072, output: 24576 }),
+  new CompactionBackoff(),
+  () => ({ totalTokens: 121500 }),
+  {
+    summarizeTranscript: async (_input, _agent, _signal, _state, route) => {
+      freshHardTier2++;
+      return { summary: [{ type: 'text', text: 'bounded llm summary' }], provider: route.provider, model: route.model };
+    },
+    extractive: (input, route) => ({ summary: [{ type: 'text', text: buildExtractiveSummary(input.messages) }], provider: route.provider, model: route.model }),
+  },
+);
+const freshHardResult = await new FreshHardGuarded().compactIfNeeded({ options: localAgent.options, session: {} }, 'pressure');
+assert.equal(freshHardTier1, 0, 'Skip full-context LLM request past hard capacity.');
+assert.equal(freshHardTier2, 1, 'Try bounded transcript LLM summarizer before falling back to extractive regex.');
+assert.equal(freshHardResult.summary[0].text, 'bounded llm summary');
 // A manual summary may use the model, but must still honor the stall deadline.
 primaryMode = 'wait';
 const keepAlive = setTimeout(() => {}, 1000);
