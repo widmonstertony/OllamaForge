@@ -71,7 +71,7 @@ function verifiedPrune(events, marker, replacement) {
     message: { ...message, content: replacement.data.message.content } });
 }
 
-function auditTurn(events, receipt, priorNotices) {
+function auditTurn(events, receipt, priorNotices, { allowEarlierToolErrors = false } = {}) {
   if (!receipt || !localProvider(receipt.provider) || !receipt.model ||
       !Number.isSafeInteger(receipt.count) || receipt.count < 1 || events.length < receipt.count) return;
   const prefix = events.length === receipt.count ? events : events.slice(0, receipt.count);
@@ -87,7 +87,7 @@ function auditTurn(events, receipt, priorNotices) {
   if (config?.provider !== receipt.provider || config.model !== receipt.model) return;
   if (!hasInterruptedTail(events, receipt, true)) return;
   const pending = new Map(), completed = [], jobs = new Set(), approvals = new Set();
-  const requested = new Set();
+  const requested = new Set(), inbox = new Map(), awaitingDelivery = new Set();
   for (let i = 0; i < turn.length; i++) {
     const { type, data, surfaceOp } = turn[i];
     if (type === 'compaction/prune') {
@@ -95,9 +95,27 @@ function auditTurn(events, receipt, priorNotices) {
       i++;
       continue;
     }
-    if (type === 'llm/retry' && [STALL_CODE, ROUTER_CODE].includes(data.failure?.code)) return;
+    if (type === 'llm/retry' && [STALL_CODE, ROUTER_CODE].includes(data.failure?.code)) {
+      if (!allowEarlierToolErrors || data.step == null || data.step >= receipt.step - 1) return;
+    }
     if (type === 'turn/end' || type === 'model/selection' || type === 'agent-preset/selected') return;
-    if (type === 'agent/inbox/spliced' && data.inserted?.some(m => m.source?.kind === 'user')) return;
+    if (type === 'agent/inbox/spliced') {
+      if (typeof data.target === 'string' && Number.isInteger(data.start)) {
+        const removedCount = Number.isInteger(data.removedCount) ? data.removedCount : 0;
+        const queue = inbox.get(data.target) ?? [];
+        const removed = queue.splice(data.start, removedCount, ...(data.inserted ?? []));
+        inbox.set(data.target, queue);
+        if (data.target === 'next-step' && data.outcome !== 'canceled') {
+          for (const msg of removed) {
+            if (msg?.source?.kind !== 'user') continue;
+            if (!msg.source.rpcId) return;
+            awaitingDelivery.add(msg.source.rpcId);
+          }
+        }
+      } else if (data.inserted?.some(m => m.source?.kind === 'user')) {
+        return;
+      }
+    }
     if (type === 'tool/call') {
       if (data.name === 'ask_user_question' || !data.callId || pending.has(data.callId)) return;
       requested.delete(data.callId);
@@ -105,9 +123,14 @@ function auditTurn(events, receipt, priorNotices) {
     }
     if (type === 'tool/result') {
       const id = data.message.toolCallId;
-      if (surfaceOp?.op === 'replace' || !pending.has(id) || data.message.isError || data.error) return;
-      completed.push(pending.get(id));
+      if (surfaceOp?.op === 'replace' || !pending.has(id)) return;
+      const call = pending.get(id);
       pending.delete(id);
+      if (data.message.isError || data.error) {
+        if (!allowEarlierToolErrors || call.step >= receipt.step - 1) return;
+      } else {
+        completed.push(call);
+      }
     }
     if (type === 'job/registered') jobs.add(data.jobId);
     if (type === 'job/settled') jobs.delete(data.jobId);
@@ -116,6 +139,9 @@ function auditTurn(events, receipt, priorNotices) {
       if (data.outcome !== 'allowed-once' || !approvals.has(data.id)) return;
       approvals.delete(data.id);
     }
+    if (type === 'user/message' && data.source?.kind === 'user' && data.source.rpcId) {
+      awaitingDelivery.delete(data.source.rpcId);
+    }
     if (type === 'user/message' && data.source?.kind === resumeKind) return;
     if (type === 'user/message' && data.source?.kind === stopKind && --priorNotices < 0) return;
     if (data.step === latest.data.step && ['assistant/message', 'tool/call', 'step/end'].includes(type)) return;
@@ -123,7 +149,8 @@ function auditTurn(events, receipt, priorNotices) {
       for (const block of data.message.content) if (block.type === 'tool-call') requested.add(block.id);
     }
   }
-  if (priorNotices || requested.size || pending.size || jobs.size || approvals.size) return;
+  const hasQueuedUser = [...inbox.values()].some(queue => queue.some(m => m?.source?.kind === 'user'));
+  if (priorNotices || requested.size || pending.size || jobs.size || approvals.size || awaitingDelivery.size || hasQueuedUser) return;
   return completed;
 }
 
@@ -160,14 +187,20 @@ export function promisesAction(text) {
   if (/\b(?:if|unless|once|after you|when|could|should|would|can|may|might|later|tomorrow|optional|recommend|suggest|example|summary|done|completed?|finished|fixed|passed|resolved|blocked|unable|need your|permission|approval|confirm|waiting|please|all set|successfully|as needed|in the future)\b/i.test(reply)) return false;
   const colon = !reply.includes('\n') && /[：:]$/.test(reply);
   const last = reply.replace(/[.!。！：:]+$/, '').split(/(?:[。！\n]|[.!]\s+)/).at(-1).trim();
-  const zhVerbs = '检查|查看|查|看|读取|读|查找|搜索|搜|核对|验证|测试|测|运行|跑|执行|对比|比较|分析|排查|定位|诊断|修复|修|修改|更新|编辑|写入|写|创建|补充|整理|确认|移除|删除|删|恢复|还原|复刻|重装|部署|构建|编译|安装|卸载|启动|重启|拉取|拉|抓取|抓|收集|获取|取|剥离|清理|替换|重签|打包|重试|打补丁|切换|注入|杀掉|轮询|触发|尝试|截图|截屏|刷新|重建|重注册|补上|换成';
+  const zhVerbs = '检查|查看|查|看|读取|读|查找|搜索|搜|核对|验证|测试|测|运行|跑|执行|对比|比较|分析|排查|定位|诊断|修复|修|修改|更新|编辑|写入|写|创建|补充|整理|确认|移除|删除|删|恢复|还原|复刻|重装|部署|构建|编译|安装|卸载|启动|重启|拉取|拉|抓取|抓|收集|获取|取|剥离|清理|替换|重签|打包|重试|打补丁|切换|注入|杀掉|轮询|触发|尝试|截图|截屏|刷新|重建|重注册|补上|换成|解码|解密|反汇编|模拟|打印|追踪|跟踪|拦截|监听|导出|提取|解析';
   const zhAction = new RegExp(`^(?:${zhVerbs})(?!了|过|完|好|的|不|到|结果|结论|报告|方案|计划|说明|摘要|汇总|清单|原因|进展|如下).{1,160}$`, 'u');
   const zhDone = /(?:了|过|完毕|如下)$/;
   const zh = /^(?:(?:接下来|下一步|现在|然后|下面)[，, ]*)?(?:让我|我(?:会|将|要|来|接下来|现在|马上|先|再|继续|还要|直接))(?:接下来|现在|马上|立刻|先|再|继续|来|直接|进一步|将继续|帮你|去){0,3}/;
+  const zhImmediate = /^(?:(?:接下来|下一步|现在|下面|先|立刻|马上|直接)[，, ]*){1,3}(?:(?:两件事|多件事|几件事|同时|并行|按两步|分两步|开始|去|继续)[，, ：:]*){0,2}(?:[①②③④⑤]\s*)?/;
+  const zhPrepositionAction = new RegExp(`^(?:用|把|将|从|在|对|给).{1,80}(?:${zhVerbs})`, 'u');
   const en = /^(?:(?:next|now|then)[, ]+)?(?:let me|i['’]ll|i will|i am going to|i['’]m going to) (?:(?:now|first|also|then|continue to|go ahead and) )?/i;
   if (zh.test(last)) {
     const action = last.replace(zh, '');
     return zhAction.test(action) && !zhDone.test(action);
+  }
+  if (!reply.includes('\n') && /^(?:接下来|下一步|现在|下面|先|立刻|马上|直接)/.test(last) && !zhDone.test(last)) {
+    const action = last.replace(zhImmediate, '');
+    if (action && action !== last && (zhAction.test(action) || zhPrepositionAction.test(action))) return true;
   }
   if (en.test(last)) {
     return /^(?:check|inspect|read|look at|search|find|verify|test|run|compare|review|capture|analyze|trace|fix|edit|update|write|create|add|open|examine|remove|restore|deploy|build|install|launch|restart|execute|retry|re-?test|pull|fetch|grab|collect|strip|clean|replace|resign|pack|patch|switch|kill|poll) .{1,180}$/i.test(last.replace(en, ''));
@@ -182,7 +215,7 @@ export function promisesAction(text) {
     if (!clause || zhDone.test(clause)) return false;
     const tail = clause.replace(zhLead, '');
     if (zhAction.test(tail) && !zhDone.test(tail)) return true;
-    if (/^(?:用|把|将|从|在|对|给).{1,80}(?:查|检查|看|读|搜|验证|测试|运行|执行|修复|修改|更新|写入|移除|删除|恢复|部署|构建|编译|安装|启动|重启|拉|抓|清理|替换|重签|打包|重试|排查|定位|刷新|重建|重注册)/.test(tail)) return true;
+    if (zhPrepositionAction.test(tail)) return true;
     return /^(?:(?:re-?)?(?:check|inspect|read|search|find|verify|test|run|compare|review|capture|analyze|trace|fix|edit|update|write|create|add|open|examine|remove|restore|deploy|build|install|launch|restart|execute|retry|pull|fetch|grab|collect|clean|replace|patch|kill|poll)(?:ing)?)\b.{0,180}$/i.test(clause);
   });
 }
@@ -259,10 +292,10 @@ function prematureStop(events, turn, cwd, current) {
   if (!input?.source.rpcId || history.some(e => e.type === 'user/message' &&
       ['ollamaforge-shell-loop', 'ollamaforge-repeat-guard'].includes(e.data.source?.kind))) return;
   const prompt = input.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
-  if (!prompt || /仅回答|只回答|先别|别执行|不要执行|不要继续|只给|暂停|等我确认|停止执行|不要操作|只解释|不要动|只读模式|不要修改|\b(?:stop here|do not execute|only explain|wait for me|do not continue|do not modify)\b/i.test(prompt)) return;
+  if (!prompt || /仅回答|只回答|先别(?:执行|继续|操作|动手|开始|动|改|修改)(?=$|[，,。！；\s])|别执行|不要执行|不要继续|只给|暂停(?!态|状态|点|时|后|的|机制|模式|键|按钮|信号|进程)|等我确认|停止执行|不要操作|只解释|不要动|只读模式|不要修改|\b(?:stop here|do not execute|only explain|wait for me|do not continue|do not modify)\b/i.test(prompt)) return;
   const receipt = { turn, step, count: index, provider, model, requestId: input.source.rpcId };
   if (current && (current.requestId !== receipt.requestId || current.provider !== provider || current.model !== model)) return;
-  const completed = auditTurn(events.slice(0, index), receipt, current?.nudges ?? 0);
+  const completed = auditTurn(events.slice(0, index), receipt, current?.nudges ?? 0, { allowEarlierToolErrors: true });
   if (!completed) return;
   if (step > 1 && (!completed.length || completed.at(-1).step !== step - 1)) return;
   const state = current ?? continuation(receipt, completed, cwd);

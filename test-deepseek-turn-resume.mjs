@@ -175,6 +175,8 @@ async function checkPrematureStop() {
     '手表从设备列表里消失了。检查后台安装进程并排查连接：',
     '查 `BQCore.m` 差异：', 'frida-server 在设备上！检查是否运行：',
     'Checking the logs:', 'Fixing the packer:',
+    '收到，先检查环境与 Mach-O 布局：',
+    '模拟器已能跑到 poison 跳转。现在两件事并行：① 用 fixups 里 qword2 编码的文件偏移直接解码 3 个加密串；② 反汇编 0x2517cc 之后看 LC_SEGMENT_64 命中后比对的字段。',
   ]) assert(promisesAction(text), text);
   for (const text of [
     '全部完成。接下来我会检查其他内容。', '我检查了输出文件。', '我先检查了报告。', '我验证过了。',
@@ -216,6 +218,8 @@ async function checkPrematureStop() {
     (_, agent) => { agent.options.model = 'different'; },
     (_, agent, cancel) => cancel.abort(),
     log => { log[2].data.content[0].text = '只回答，不要执行。'; },
+    log => { log[2].data.content[0].text = '先暂停一下。'; },
+    log => { log[2].data.content[0].text = '先别执行。'; },
     log => { log[6].data.message.isError = true; },
     log => { log.at(-2).data.message.source.replayState.response.stopReason = 'length'; },
     log => { log.at(-2).data.stream[0].chunk.reason.kind = 'max-tokens'; },
@@ -337,5 +341,61 @@ async function checkPrematureStop() {
   step1Stop();
   assert.equal(step1Notices.length, 2);
   assert.match(step1Guard({ agent: step1Agent, name: 'read', arguments: { file_path: './memnop.c' } }), /已完成/);
+
+  // Real-world regressions:
+  // 1) Consumed mid-turn user steer + technical term "暂停态" still auto-continues when model drops tool call.
+  const steered = build(log => {
+    const steerId = 'steer-req-2';
+    const steerMsg = { source: { kind: 'user', rpcId: steerId }, content: [{ type: 'text', text: '按两步做：先用 Unicorn 打印路径，再在 spawn 暂停态检查映射时机。' }] };
+    const insertAt = log.length - 2; // right after step 2 start, before assistant/message
+    log.splice(insertAt, 0,
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [steerMsg] } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, outcome: 'canceled', inserted: [] } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, inserted: [steerMsg] } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 1, inserted: [] } },
+      { type: 'user/message', data: steerMsg },
+    );
+    log.forEach((e, i) => { e.seq = i; });
+  });
+  assert.equal(steered.notices.length, 1, 'Consumed mid-turn steer + technical "暂停态" must still auto-continue.');
+  // An unconsumed user steer sitting in inbox must still block auto-continuation.
+  const unconsumedSteer = build(log => {
+    const steerMsg = { source: { kind: 'user', rpcId: 'queued-only' }, content: [{ type: 'text', text: '新指令' }] };
+    log.splice(log.length - 2, 0, { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [steerMsg] } });
+    log.forEach((e, i) => { e.seq = i; });
+  });
+  assert.equal(unconsumedSteer.notices.length, 0, 'Queued unconsumed user steer must not be bypassed.');
+
+  // 2) Resolved historical tool error on an earlier step (< step - 1) + "先别猜..." still auto-continues.
+  const historicalErrLog = [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, type: 'step/start', data: { turn: 1, step: 1 } },
+    { seq: 2, type: 'user/message', data: { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: '先别猜黑名单，继续解码字符串。' }] } },
+    { seq: 3, type: 'request/header', data: { header: { config: route } } },
+    { seq: 4, type: 'assistant/message', data: { turn: 1, step: 1, message: { content: [{ type: 'tool-call', id: 'c1' }] } } },
+    { seq: 5, type: 'tool/call', data: { name: 'edit', step: 1, callId: 'c1', arguments: '{"file_path":"a.py"}' } },
+    { seq: 6, type: 'tool/result', data: { step: 1, message: { toolCallId: 'c1', isError: true } } },
+    { seq: 7, type: 'step/end', data: { turn: 1, step: 1 } },
+    { seq: 8, type: 'step/start', data: { turn: 1, step: 2 } },
+    { seq: 9, type: 'assistant/message', data: { turn: 1, step: 2, message: { content: [{ type: 'tool-call', id: 'c2' }] } } },
+    { seq: 10, type: 'tool/call', data: { name: 'read', step: 2, callId: 'c2', arguments: '{"file_path":"a.py"}' } },
+    { seq: 11, type: 'tool/result', data: { step: 2, message: { toolCallId: 'c2', isError: false } } },
+    { seq: 12, type: 'step/end', data: { turn: 1, step: 2 } },
+    { seq: 13, type: 'step/start', data: { turn: 1, step: 3 } },
+    { seq: 14, type: 'assistant/message', data: {
+      turn: 1, step: 3, message: { content: [{ type: 'text', text: '模拟器已能跑到 poison 跳转。现在两件事并行：① 用 fixups 直接解码 3 个加密串；② 反汇编 0x2517cc 之后看比对字段。' }],
+        source: { kind: 'model', ...route, replayState: { response: { stopReason: 'stop' } } } },
+      stream: [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: 'stop' } } }],
+    } },
+    { seq: 15, type: 'step/end', data: { turn: 1, step: 3 } },
+  ];
+  const histNotices = [], histHooks = {};
+  const histSession = { id, header: { cwd: dir }, snapshotEvents: () => historicalErrLog };
+  const histAgent = { session: histSession, status: 'running', options: { ...route }, inbox: {}, inject: msg => histNotices.push(msg) };
+  installResume({ on: (k, f) => { histHooks[k] = f; }, provide() {}, tools: { guard() {} }, agents: { get: () => histAgent } }, dir, false);
+  histHooks['agent/turn-stopping']({ agent: histAgent, turn: 1, signal: new AbortController().signal });
+  assert.equal(histNotices.length, 1, 'Resolved earlier tool error + "先别猜..." must still auto-continue.');
+  assert.equal(recoveryPlan(historicalErrLog.slice(0, 14), { ...route, requestId, id, turn: 1, step: 3, count: 14 }), undefined, 'Crash recovery still stays strict on historical tool errors.');
+
   console.log('PASS: Local stop intent, multi-step tools, cancellation, deduplication, bounded progress and loop limits.');
 }
