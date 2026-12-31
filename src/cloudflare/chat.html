@@ -15,6 +15,27 @@ article.user{color:#9cead9}output{display:block;margin-bottom:16px}
 #vault p{margin:12px 0}#vault button{display:inline-block;width:auto;padding:10px;margin:5px 3px 0 0;font-size:14px}
 #vault input{margin-bottom:8px}#vault hr{border:0;border-top:1px solid #386278;margin:16px 0}
 #vaultButton[hidden]{display:none}
+#voiceLaunch[hidden],#lightPanel[hidden]{display:none}
+.row{flex-wrap:wrap}
+#voiceRoom{width:min(420px,94vw);max-height:90dvh;overflow:auto;background:radial-gradient(ellipse at 50% 25%,#10364b,#05131f 70%);color:#e3faff;border:1px solid #367b91;border-radius:22px;padding:20px;font:16px/1.5 system-ui}
+#voiceRoom::backdrop{background:#010912cf}
+#voiceRoom button,#voiceRoom input{display:block;min-height:44px;padding:9px 12px;margin:0;border:1px solid #377084;border-radius:12px;font:inherit;color:inherit;background:#082235}
+#voiceRoom .voiceRow{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#voiceRoom #providers{margin-top:18px}
+#providers button,#lightPanel button{flex:1}
+#voiceRoom [aria-pressed=true],#voiceRoom #voiceToggle,#voiceRoom #accept{background:#83f4ed;color:#03202d;font-weight:650}
+#voiceWave{display:flex;align-items:center;justify-content:center;gap:6px;height:88px}
+#voiceWave i{background:#63def5;width:4px;height:10px;border-radius:10px;box-shadow:0 0 15px #4ed4ef}
+#voiceWave.live i{animation:speak 850ms ease-in-out infinite alternate}
+#voiceWave i:nth-child(even){animation-delay:-350ms}
+#voiceWave i:nth-child(3){animation-delay:-620ms}
+@keyframes speak{to{height:48px}}
+@media(prefers-reduced-motion:reduce){#voiceWave.live i{animation:none}}
+#voiceRoom #voiceState,#voiceRoom #readback{text-align:center;color:#92f9ee}
+#voiceRoom #words{max-height:16dvh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+#voiceRoom #voiceToggle,#voiceRoom input{width:100%;margin:12px 0}
+#voiceRoom small{display:block;color:#a3becf;font-size:13px}
+#lightPanel{padding:12px;background:#153344;border-radius:16px}
 </style>
 <main>
 <h1>OllamaForge</h1>
@@ -24,7 +45,7 @@ article.user{color:#9cead9}output{display:block;margin-bottom:16px}
 <button id="unlock">Unlock models</button>
 <section hidden>
 <label>Model<select></select></label>
-<p id="policy"></p><button type="button" hidden id="vaultButton">Encrypted backup</button>
+<p id="policy"></p><button id="voiceLaunch" type="button" hidden>实时语音</button><button type="button" hidden id="vaultButton">Encrypted backup</button>
 <div role="log" aria-live="polite"></div>
 <label>Your message<textarea maxlength="4800" rows="3"></textarea></label>
 <button id="send">Send</button>
@@ -33,6 +54,24 @@ article.user{color:#9cead9}output{display:block;margin-bottom:16px}
 <output role="status"></output>
 <button id="clear">Clear and lock</button>
 </main>
+<dialog id="voiceRoom" aria-labelledby="voiceHeading">
+  <div class="voiceRow"><strong id="voiceHeading">实时语音</strong><button id="voiceClose" type="button">关闭</button></div>
+  <div class="voiceRow" id="providers">
+    <button type="button" aria-pressed="true" data-live="gpt">GPT Live</button>
+    <button type="button" aria-pressed="false" data-live="gemini">Gemini Live</button>
+  </div>
+  <div id="voiceWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="voiceState" role="status">等待开始</div>
+  <p id="words" dir="auto"></p>
+  <section id="lightPanel" hidden>
+    <strong id="proposal"></strong>
+    <input id="lightKey" type="password" maxlength="43" placeholder="粘贴灯控密钥" autocomplete="off" aria-label="灯控密钥">
+    <div class="voiceRow"><button type="button" id="decline">取消</button><button type="button" id="accept">确认本次</button></div>
+  </section>
+  <p id="readback" role="status"></p>
+  <button id="voiceToggle" type="button">开始通话</button>
+  <small>语音经 Cloudflare 和你的 Mac 转到所选模型　切换会重新开始通话　语音不加入聊天备份</small>
+</dialog>
 <dialog id="vault" aria-labelledby="vaultTitle">
 <strong id="vaultTitle">Save recent turns</strong>
 <p>One snapshot per model up to eight turns　Keep your key separately　Lost keys cannot be recovered　Chat still passes through Cloudflare</p>
@@ -57,6 +96,7 @@ function print(m){
   get('div').append(item);
 }
 function clear(){
+  voice.close();
   closeVault();
   active?.abort();active=null;
   messages=[];get('div').replaceChildren();form.reset();
@@ -86,7 +126,8 @@ form.onsubmit=async e=>{
       const data=await r.json();
       if(active!==task)return;
       if(!r.ok)throw Error('Check your access code');
-      vaultButton.hidden=!data.archive;
+      document.getElementById('voiceLaunch').hidden=!data.live;
+    vaultButton.hidden=!data.archive;
       picker.replaceChildren(...data.data.map(m=>new Option(m.owned_by==='local'?'Local Mac':'Workers AI · '+m.id.split('/').at(-1),m.id)));
       picker.value='ollamaforge-local';picker.onchange();
       get('section').hidden=false;get('#unlock').hidden=true;
@@ -194,5 +235,139 @@ for(const button of archiveDialog.querySelectorAll('[data-command]'))button.oncl
   finally{if(task===archiveOp)archiveOp=null}
 };
 
+const voice=(()=>{
+  const ui=id=>document.getElementById(id);
+  const room=ui('voiceRoom'),toggle=ui('voiceToggle'),status=ui('voiceState'),light=ui('lightPanel');
+  let selected='gpt',active=null;
+  const endpoint=location.pathname.replace(/\/$/,'')+'/v1/live';
+  function silence(c){
+    for(const source of c.playing)source.stop();
+    c.playing.clear();c.next=0;
+  }
+  function hangup(reason='已结束'){
+    const c=active;active=null;
+    if(c){
+      c.controller.abort();clearTimeout(c.timer);clearTimeout(c.expiry);
+      c.socket?.close();c.processor?.disconnect();
+      c.stream?.getTracks().forEach(t=>t.stop());
+      silence(c);c.audio.close().catch(()=>{});
+    }
+    light.hidden=true;ui('lightKey').value='';
+    ui('voiceWave').classList.remove('live');
+    toggle.textContent='开始通话';status.textContent=reason;
+  }
+  function close(){
+    hangup('等待开始');room.close();ui('words').textContent='';ui('readback').textContent='';
+  }
+  function play(c,data){
+    if(!data.byteLength||data.byteLength%2)return;
+    const a=c.audio,pcm=new Int16Array(data),buf=a.createBuffer(1,pcm.length,24000);
+    const out=buf.getChannelData(0);
+    for(let i=0;i<pcm.length;i++)out[i]=pcm[i]/32768;
+    const node=a.createBufferSource();
+    node.buffer=buf;node.connect(a.destination);c.playing.add(node);
+    node.onended=()=>c.playing.delete(node);
+    c.next=Math.max(a.currentTime,c.next);
+    node.start(c.next);c.next+=buf.duration;
+  }
+  function listen(c){
+    const a=c.audio,source=a.createMediaStreamSource(c.stream);
+    // A silent output keeps microphone callbacks running on mobile Safari.
+    const node=c.processor=a.createScriptProcessor(2048,1,1);
+    let offset=0;
+    node.onaudioprocess=e=>{
+      if(c!==active||c.socket.readyState!==1)return;
+      if(c.socket.bufferedAmount>192000)return hangup('网络拥塞 请重连');
+      const input=e.inputBuffer.getChannelData(0),step=a.sampleRate/24000;
+      const samples=[];
+      for(;offset<input.length;offset+=step)samples.push(Math.round(32767*Math.max(-1,Math.min(1,input[Math.floor(offset)]))));
+      offset-=input.length;
+      c.socket.send(Int16Array.from(samples));
+    };
+    source.connect(node);node.connect(a.destination);
+  }
+  async function answer(yes){
+    const c=active,p=c?.proposal;
+    if(!p)return;
+    let key='';
+    if(yes){
+      const secret=ui('lightKey').value.trim();
+      if(!/^[\w-]{43}$/.test(secret)){ui('readback').textContent='请输入正确的灯控密钥';return}
+      const enc=new TextEncoder();
+      const k=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+      const proof=await crypto.subtle.sign('HMAC',k,enc.encode(JSON.stringify([p.id,p.nonce,p.args])));
+      key=Array.from(new Uint8Array(proof),b=>b.toString(16).padStart(2,'0')).join('');
+    }
+    if(active!==c||c.proposal!==p||c.socket.readyState!==1)return;
+    c.proposal=null;clearTimeout(c.expiry);light.hidden=true;
+    ui('readback').textContent=yes?'正在核对灯具状态':'已取消';
+    c.socket.send(JSON.stringify({type:yes?'approve':'reject',nonce:p.nonce,key}));
+  }
+  function receive(c,event){
+    if(active!==c)return;
+    if(typeof event.data!=='string')return play(c,event.data);
+    const m=JSON.parse(event.data);
+    if(m.type==='ready'){
+      clearTimeout(c.timer);listen(c);ui('voiceWave').classList.add('live');
+      status.textContent=(m.model==='gpt'?'GPT Live':'Gemini Live')+'　正在聆听';
+    }
+    if(m.type==='transcript')ui('words').textContent=m.text;
+    if(m.type==='clear')silence(c);
+    if(m.type==='end')hangup(m.reason);
+    if(m.type==='prompt'){
+      c.proposal=m;
+      const [act,pct]=m.args;
+      ui('proposal').textContent='已绑定的灯　'+(act==='read'?'查询状态':act==='off'?'关灯':pct?'开灯并调至 '+pct+'%':'开灯');
+      light.hidden=false;ui('readback').textContent='请在 45 秒内确认';
+      c.expiry=setTimeout(()=>{if(active===c&&c.proposal===m)answer(false)},45000);
+    }
+    if(m.type==='result'){
+      c.proposal=null;light.hidden=true;clearTimeout(c.expiry);
+      ui('readback').textContent=m.verified?'家庭已回读　'+(m.state==='on'?'已开　亮度 '+m.brightness_pct+'%':'已关'):m.error;
+    }
+  }
+  async function start(){
+    hangup('正在连接');
+    ui('words').textContent='';ui('readback').textContent='';
+    if(!navigator.mediaDevices?.getUserMedia||!window.AudioContext){status.textContent='请用支持麦克风的浏览器打开';return}
+    const c=active={controller:new AbortController(),playing:new Set(),next:0,audio:new AudioContext()};
+    toggle.textContent='结束通话';
+    try{
+      await c.audio.resume();
+      if(active!==c)return;
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+      if(active!==c){stream.getTracks().forEach(t=>t.stop());return}
+      c.stream=stream;
+      stream.getAudioTracks()[0].onended=()=>{if(active===c)hangup('麦克风已断开')};
+      c.timer=setTimeout(()=>{if(active===c)hangup('连接超时 请重试')},40000);
+      let r;
+      for(let i=0;i<6&&active===c;i++){
+        r=await fetch(endpoint,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal:c.controller.signal,
+          headers:{Authorization:'Bearer '+key.value.trim(),'X-Voice-Model':selected}});
+        if(r.status!==409)break;
+        await new Promise(done=>setTimeout(done,260));
+      }
+      if(active!==c)return;
+      if(!r.ok)return hangup(({401:'请重新登录',409:'已有通话 请稍后重试',503:'Mac 语音服务离线'})[r.status]||'语音服务暂不可用');
+      const {ticket}=await r.json();
+      if(active!==c)return;
+      const ws=c.socket=new WebSocket('wss://'+location.host+endpoint,['forge-live',ticket]);
+      ws.binaryType='arraybuffer';ws.onmessage=e=>receive(c,e);
+      ws.onclose=()=>{if(active===c)hangup('连接已断开 请重新开始')};
+    }catch(e){if(active===c)hangup(e.name==='NotAllowedError'?'请允许此网页使用麦克风':'连接失败 请检查麦克风和网络')}
+  }
+  for(const b of room.querySelectorAll('[data-live]'))b.onclick=()=>{
+    if(selected===b.dataset.live)return;
+    selected=b.dataset.live;
+    for(const other of room.querySelectorAll('[data-live]'))other.setAttribute('aria-pressed',String(other===b));
+    if(active)start();
+  };
+  ui('voiceLaunch').onclick=()=>room.showModal();
+  toggle.onclick=()=>active?hangup():start();
+  ui('accept').onclick=()=>answer(true);ui('decline').onclick=()=>answer(false);
+  ui('voiceClose').onclick=close;room.oncancel=close;
+  window.addEventListener('pagehide',close);
+  return {close};
+})();
 </script>
 </html>

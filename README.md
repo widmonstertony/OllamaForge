@@ -17,7 +17,9 @@ Open the page on your phone and unlock the model menu with your own access code.
 | Local Mac | Durable Object and an outbound WebSocket to Ollama or OllamaForge | An awake Mac with a local model |
 | Workers AI | Direct AI binding to Qwen or GPT OSS | Deploy with `--workers-ai` and select a hosted model |
 
-Switching models clears the page conversation. A local failure never forwards a question to hosted inference. Cloudflare can read relayed text on either route. Manual encrypted backups to D1 or R2 are off by default. The chat has no access to OpenClaw tools or inboxes.
+[Set up GPT Live and Gemini Live](src/cloudflare/README.md#live-voice) to switch voice providers in the browser. Both use your Mac and the selected cloud service. An optional Apple Home adapter accepts one light and requires a separate signed confirmation for each action.
+
+Switching text models clears the page conversation. A local failure never forwards a question to hosted inference. Cloudflare can read relayed text on either route. Manual encrypted backups to D1 or R2 are off by default. The chat has no access to OpenClaw tools or inboxes.
 
 The MIT starter includes a standalone [web client](src/cloudflare/chat.html) and [tests](tests/test-cloudflare.mjs). The live site shows a custom interface and plugin catalog. Its private chat needs the owner's code.
 

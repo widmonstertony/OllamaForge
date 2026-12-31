@@ -145,3 +145,53 @@ test('browser snapshot crypto isolates models and rejects a wrong key or modifie
   assert.equal((await call('delete')).status,200);
   assert.equal((await call('read')).status,404);
 });
+
+import {createHmac} from 'node:crypto';
+import {approval,action,parseRequest} from '../src/cloudflare/voice-lamp.mjs';
+import {VoiceRelay} from '../src/cloudflare/voice-relay.mjs';
+
+test('voice disabled by default and bridge credentials are separate',async()=>{
+  const live={...env,LIVE:'on'};
+  assert.equal((await worker.fetch(req('/v1/live',token,{}),env)).status,404);
+  assert.equal((await worker.fetch(req('/v1/live','wrong',{}),live)).status,401);
+  const socket=path=>new Request('https://example.org'+path,{headers:{Upgrade:'websocket',Authorization:'Bearer '+token}});
+  for(const path of ['/voice-connector','/v1/live'])assert.equal((await worker.fetch(socket(path),live)).status,401);
+  assert.equal((await worker.fetch(req('/v1/live',token,{}),{...live,RELAY:{
+    idFromName:n=>n,get:n=>{assert.equal(n,'live-v1');return {fetch:()=>new Response(null,{status:503})}}
+  }})).status,503);
+});
+
+test('voice packets and actions cannot cross sessions',()=>{
+  const sockets={},sent=[];
+  for(const role of ['mac','phone'])sockets[role]={readyState:1,deserializeAttachment:()=>({role,id:'a'.repeat(36)}),send:data=>sent.push(data)};
+  const relay=new VoiceRelay({getWebSockets:tag=>[sockets[tag]]});
+  relay.message(sockets.mac,JSON.stringify({id:'old',type:'end'}));
+  relay.message(sockets.mac,new Uint8Array(38).buffer);
+  relay.message(sockets.phone,JSON.stringify({type:'start',model:'unknown'}));
+  assert.equal(sent.length,0);
+  relay.message(sockets.phone,new Uint8Array([1,2]).buffer);
+  assert.equal(sent[0].byteLength,38);
+  relay.message(sockets.mac,sent[0]);
+  assert.deepEqual([...new Uint8Array(sent[1])],[1,2]);
+});
+
+test('a lamp proposal requires a fresh signature for the exact action and call',async()=>{
+  const key=randomBytes(32).toString('base64url'),id='test';
+  let proposal,writes=0;
+  const gate=approval(id,key,m=>proposal=m,async()=>{writes++;return {verified:true}});
+  const sign=()=>({id,type:'approve',nonce:proposal.nonce,key:createHmac('sha256',key)
+    .update(JSON.stringify([id,proposal.nonce,proposal.args])).digest('hex')});
+  assert.deepEqual(parseRequest('请把灯调到百分之八十'),['on','80']);
+  assert.deepEqual(parseRequest('LAMP on 80'),['on','80']);
+  assert.equal(action({action:'on',brightness_pct:101}),undefined);
+  assert.equal(action({action:'shell'}),undefined);
+  const first=gate.ask(['on','80']),old=sign();
+  await gate.answer({...old,key:'00'});
+  assert.ok((await first).error);
+  const second=gate.ask(['off']),fresh=sign();
+  await gate.answer(old);await gate.answer({...fresh,id:'old'});
+  assert.equal(writes,0);
+  await Promise.all([gate.answer(fresh),gate.answer(fresh)]);
+  assert.equal((await second).verified,true);
+  assert.equal(writes,1);
+});
