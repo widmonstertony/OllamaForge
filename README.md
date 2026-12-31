@@ -4,23 +4,57 @@
 
 [Interactive guide](https://widmonstertony.github.io/OllamaForge/) · [Hybrid mode](HYBRID.md) · [MIT license](LICENSE)
 
-Choose cloud or local models from one Codex desktop picker. Connect OpenClaw and DeepSeek Harness to a local inference service.
+**OllamaForge connects a personal assistant to models on your computer.** I use JARVIS on my phone to catch up on messages and decide what needs a reply. When I need to code, DeepSeek Harness and Codex can use the same machine.
 
-![OllamaForge · Codex → Gateway → Cloud / Local](docs/route.svg)
+### Start with your assistant
 
-## Find your way around
+On Mac, install Node.js 24.22.3 or later in the 24.x line and npm. Double-click [JARVIS.command](macos/JARVIS.command). Codex is optional.
+
+| Task | Where to start |
+| --- | --- |
+| Check my assistant | View QQ, WeChat and briefing status at startup. Pick **1** for the original OpenClaw dashboard |
+| Set up OpenClaw | Start a local model. Pick **2** to install and launch an independent instance or **5** to test a reply |
+| Chat on my phone | Pick **3** for QQ or **4** for WeChat ClawBot. Existing channels stay with the original service |
+| Set up on Windows | Follow the [Strata instructions](#openclaw-and-leettutor-jarvis-on-strata-windows) |
+
+**How I use it**　At 8 am, my JARVIS checks email and unread WeChat groups and sends a private briefing to my phone. During the day I can ask what I missed in the last eight hours or draft a reply. This setup needs a separate device bridge, mailbox authorization, scheduling and push notifications. Pairing WeChat ClawBot enables direct chat without granting access to other conversations.
+
+![QQ and WeChat connect to OpenClaw with local models and optional cloud services](docs/route.svg)
+
+## Project directory
 
 | Task | Start here |
 | --- | --- |
-| Switch between cloud and local models | [Hybrid guide](HYBRID.md) · [Codex modules](src/codex/) |
 | Connect OpenClaw or JARVIS | [OpenClaw integration](src/openclaw/) · [Strata](src/strata/) |
 | Work on DeepSeek Harness | [Launcher](deepseek-harness.mjs) · [Helpers](src/harness/) · [Progress UI](deepseek-progress/) |
+| Switch between cloud and local models | [Hybrid guide](HYBRID.md) · [Codex modules](src/codex/) |
 | Find installers and model templates | [Windows](windows/) · [macOS](macos/) · [Model templates](models/) |
 | Run regression tests | Run `npm test` from the repository root. See [tests](tests/). |
 
-The Windows Strata integration installs the official OpenClaw runtime on demand. This repository supplies the connection, startup and readiness checks. Account settings, conversations and personal briefing schedules stay on your machine.
+On macOS, double-click [OpenClaw.command](macos/OpenClaw.command) to install an independent OpenClaw and connect a local model. On Windows, use the Strata integration. Account settings, conversations and personal briefing schedules stay on your machine.
 
 Existing shortcuts, login services and saved Harness profiles use stable paths at the repository root. Keep those files in place and run the same npm commands from the root after updating.
+
+## OpenClaw, QQ and WeChat on macOS
+
+Install Node.js 24.22.3 or later in the 24.x series and npm. Start your local model service. Double-click `macos/OpenClaw.command` or run `npm run launch:macos-openclaw` in the repository root. The first launch downloads OpenClaw 2026.11.6, validates the profile and opens its dashboard. Keep the terminal open. Ctrl+C stops the independent instance.
+
+The launcher prefers its saved profile, then the original OpenClaw local model settings, then Ollama on port 11434. Use a loopback HTTP /v1 endpoint that needs no private key. Model weights are not downloaded. Specify the model at first setup if the service offers several.
+
+```sh
+npm run setup:macos-openclaw -- --base http://127.0.0.1:3081/v1 --model MODEL_ID --context 131072
+npm run test:macos-openclaw
+npm run status:macos-openclaw
+npm run connect:macos-qq
+npm run connect:macos-wechat
+npm run launch:macos-openclaw
+```
+
+Replace `MODEL_ID`, port and context with the values supported by your service. Files live in `~/Library/Application Support/OllamaForge/OpenClaw`. The gateway listens on loopback port 19789. The self-test uses a temporary profile on 20789 and asks the local model to echo a random marker without any channels. Accounts, sessions, startup services and briefing schedules stay with your original JARVIS.
+
+**Channels**　Stop only the independent instance. Pick one of the connect commands, follow the QR instructions in your local terminal, then launch again. Channels configured in the original OpenClaw are skipped. New QQ bots restrict DMs to the allowlist and disable groups. WeChat ClawBot handles DMs. A private WeChat inbox and group summaries require a separate device bridge. Status reports the original and independent services separately. Connected channels exchange messages with their respective platforms.
+
+## Optional Codex setup
 
 **Optional unified picker on Windows and macOS:** [Enable the live desktop gateway](HYBRID.md)
 with `npm run hybrid:enable` after local setup. Silent login startup, cloud discovery and lazy local inference.
