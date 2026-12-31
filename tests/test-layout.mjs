@@ -28,7 +28,7 @@ for (const dir of ['.', 'windows']) {
 }
 
 for (const script of ['connect.mjs', 'desktop-hybrid.mjs', 'deepseek-harness.mjs',
-  'Run-HybridGateway.ps1', 'Start-StrataBackground.ps1', 'Open-DeepSeekHarness.ps1',
+  'Watch-CodexOllama.ps1', 'Run-HybridGateway.ps1', 'Start-StrataBackground.ps1', 'Open-DeepSeekHarness.ps1',
   'Run-OpenClaw.ps1', 'Open-OpenClaw.ps1', 'Run-JarvisStrata.ps1', 'Open-JarvisStrata.ps1']) {
   assert.ok(fs.existsSync(path.join(root, script)), 'Missing installed entry point ' + script);
 }

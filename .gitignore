@@ -8,6 +8,7 @@
 !desktop-hybrid.mjs
 !Run-HybridGateway.ps1
 !HYBRID.md
+!Watch-CodexOllama.ps1
 !connect.mjs
 !DESKTOP-CONTROL.md
 !deepseek-harness.mjs
@@ -206,5 +207,4 @@ docs/*
 !windows/Strata-GameMode.ps1
 !windows/Strata-WindowsRuntime.ps1
 !windows/Switch-Codex-Mode.ps1
-!windows/Watch-CodexOllama.ps1
 !windows/strata-standby.py

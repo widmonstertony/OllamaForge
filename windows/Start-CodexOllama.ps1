@@ -15,7 +15,7 @@ $adapterScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\codex\codex-o
 $adapterRunner = Join-Path (Split-Path -Parent $PSScriptRoot) 'Run-CodexOllamaAdapter.ps1'
 $adapterTaskName = 'CodexOllamaAdapter'
 $watchdogTaskName = 'CodexOllamaWatchdog'
-$watchdogScript = Join-Path $PSScriptRoot 'Watch-CodexOllama.ps1'
+$watchdogScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'Watch-CodexOllama.ps1'
 $modelSpecs = @(
     @{ Alias = 'qwen3.5-codex-fast-16k'; Base = 'qwen3.5:9b'; File = 'models\Modelfile.codex-qwen-fast-16k' },
     @{ Alias = 'qwen3.8-codex-16k'; Base = 'qwen3.8:27b'; File = 'models\Modelfile.codex-qwen-16k' }
@@ -33,7 +33,7 @@ if (-not (Test-Path -LiteralPath $nodeExe)) { throw "Node.js is required for the
 $zstdSupport = & $nodeExe -p "typeof require('node:zlib').zstdDecompressSync"
 if ($zstdSupport -ne 'function') { throw 'This Node.js version cannot decode Codex Zstandard requests.' }
 
-$llamaStop = Join-Path $PSScriptRoot 'Stop-LocalModel.ps1'
+$llamaStop = Join-Path (Split-Path -Parent $PSScriptRoot) 'Stop-LocalModel.ps1'
 if (Test-Path -LiteralPath $llamaStop) { & $llamaStop }
 
 try {

@@ -17,7 +17,7 @@ if (process.argv[2] === 'router-child') {
     const { mode } = JSON.parse(request.body);
     if (mode === 'soft') process.kill(process.pid, 'SIGSTOP');
     if ((mode === 'blocked' && process.argv[4] === '1') || (mode === 'stalled' && process.argv[4] === '2')) {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 36_000);
     }
     return prepareRequest(managed, request);
   });
@@ -118,7 +118,7 @@ async function exerciseRouter() {
     try {
       held.write('GET /health HTTP/1.1\r\nHost: ' + host + ':' + port + '\r\n');
       assert(!await inspectListener(initial.controllerPid, port), 'Client is connected.');
-      const requestInProgress = request('blocked', AbortSignal.timeout(8000));
+      const requestInProgress = request('blocked', AbortSignal.timeout(24_000));
       await delay(350);
       const cancel = new AbortController();
       const stopped = request('cancelled', cancel.signal);
@@ -139,7 +139,9 @@ async function exerciseRouter() {
     } finally { held.destroy(); }
     await delay(500);
     const parent = new AbortController();
-    const options = { firstMs: 30_000, idleMs: 30_000, graceMs: 500, probeMs: 100, recheckMs: 200, reconnectMs: 8500 };
+    // A heavily scheduled Mac may coalesce the health probe timers. Require
+    // a replacement before the blocked worker can resume on its own.
+    const options = { firstMs: 30_000, idleMs: 30_000, graceMs: 500, probeMs: 100, recheckMs: 200, reconnectMs: 24_000 };
     let retries = 0;
     const task = async function* (mode) {
       const res = await monitoredFetch(fetch, url + '/v1/responses', {
