@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>OllamaForge · Private chat</title>
+<style nonce="__NONCE__">
+*{box-sizing:border-box}body{margin:auto;padding:6vh 20px;max-width:720px;font:16px/1.55 system-ui;background:#08131f;color:#e3f1ff}
+h1{margin:0;font-size:clamp(32px,6vw,48px)}p,output{color:#abc7dd}
+input,textarea,button{display:block;width:100%;margin:10px 0 24px;padding:14px;border:1px solid #365068;border-radius:12px;font:inherit;color:inherit;background:#0d2031}
+button{background:#9cead9;color:#0a2433;cursor:pointer;font-weight:600}
+button:disabled{opacity:.6}article{padding:16px 0;white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #274359}
+article.user{color:#9cead9}output{display:block;margin-bottom:16px}
+</style>
+<main>
+<h1>OllamaForge</h1>
+<p>Private text chat through Cloudflare to your own Mac</p>
+<form>
+<label>Access code<input type="password" required autocomplete="current-password" maxlength="64"></label>
+<div role="log" aria-live="polite"></div>
+<label>Your message<textarea required maxlength="4800" rows="3"></textarea></label>
+<button>Send</button>
+</form>
+<output role="status"></output>
+<button id="clear">Clear and lock</button>
+</main>
+<script nonce="__NONCE__">
+const get=q=>document.querySelector(q);
+const form=get('form'), prompt=get('textarea'), key=get('input'), status=get('output');
+let messages=[], active;
+function print(m){
+  const item=document.createElement('article');
+  item.className=m.role;
+  item.textContent=m.content;
+  get('div').append(item);
+}
+function clear(){
+  active?.abort();active=null;
+  messages=[];get('div').replaceChildren();form.reset();
+  status.textContent='';get('button').disabled=false;
+}
+get('#clear').onclick=clear;
+window.addEventListener('pagehide',clear);
+form.onsubmit=async e=>{
+  e.preventDefault();
+  if(active||!prompt.value.trim())return;
+  const task=active=new AbortController();
+  const message={role:'user',content:prompt.value.trim()};
+  const next=[...messages,message];
+  while(next.length>15 || next.reduce((n,m)=>n+m.content.length,0)>6000)next.splice(0,2);
+  get('button').disabled=true;
+  status.textContent='Waiting for your Mac';
+  try{
+    const res=await fetch('/v1/chat/completions',{
+      method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
+      signal:AbortSignal.any([task.signal,AbortSignal.timeout(340000)]),
+      headers:{Authorization:'Bearer '+key.value.trim(),'Content-Type':'application/json','X-OllamaForge-Wait':'1'},
+      body:JSON.stringify({messages:next})
+    });
+    const data=await res.json();
+    if(active!==task)return;
+    if(!res.ok||data.error)throw Error(data.error?.message||'Request failed');
+    const answer=data.choices[0].message;
+    messages=[...next,answer];print(message);print(answer);
+    if(prompt.value.trim()===message.content)prompt.value='';
+    status.textContent=data.choices[0].finish_reason==='length'?'Reply limit reached':'';
+  }catch(err){if(active===task)status.textContent=err.message}
+  finally{if(active===task){active=null;get('button').disabled=false}}
+};
+</script>
+</html>

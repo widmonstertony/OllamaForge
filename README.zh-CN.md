@@ -6,6 +6,14 @@
 
 **OllamaForge 把你电脑上的模型接到个人助理。** 我平时在手机上找 JARVIS，问它最近错过了什么、哪些消息需要回复。需要写代码时，再让 DeepSeek Harness 或 Codex 使用同一台电脑上的模型。
 
+### 用手机和 Mac 上的模型聊天
+
+[查看 Tony 的实际部署](https://tonytan.me/jarvis)　[部署自己的版本](src/cloudflare/README.md#中文)　[查看示例源码](src/cloudflare)
+
+Mac 主动连到 Cloudflare　手机浏览器通过这条连接向本地模型提问　无需开放家里的入站端口
+
+示例附带独立网页　Worker　Mac 连接器和实测命令　在线案例可浏览插件和作品　私人聊天需要机主的访问码
+
 ### 从个人助理开始
 
 Mac 用户先安装 Node.js 24.22.3 或更新的 24.x 和 npm，再双击 [JARVIS.command](macos/JARVIS.command)。不需要安装 Codex。

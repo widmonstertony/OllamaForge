@@ -214,3 +214,16 @@ docs/*
 !windows/Strata-WindowsRuntime.ps1
 !windows/Switch-Codex-Mode.ps1
 !windows/strata-standby.py
+
+# Reviewed Cloudflare example only
+!src/cloudflare/
+!src/cloudflare/README.md
+!src/cloudflare/wrangler.jsonc
+!src/cloudflare/worker.mjs
+!src/cloudflare/chat.html
+!src/cloudflare/protocol.mjs
+!src/cloudflare/connector.mjs
+!src/cloudflare/manage.mjs
+!src/cloudflare/package.json
+!src/cloudflare/package-lock.json
+!tests/test-cloudflare.mjs

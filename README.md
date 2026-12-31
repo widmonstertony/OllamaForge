@@ -6,6 +6,12 @@
 
 **OllamaForge connects a personal assistant to models on your computer.** I use JARVIS on my phone to catch up on messages and decide what needs a reply. When I need to code, DeepSeek Harness and Codex can use the same machine.
 
+### Chat with your Mac through Cloudflare
+
+[See a live personal deployment](https://tonytan.me/jarvis) · [Deploy your own copy](src/cloudflare/README.md) · [Browse the code](src/cloudflare)
+
+A phone browser sends text through a Worker to an outbound WebSocket on the Mac. The model stays local. The example includes a minimal web client, a Worker, a macOS connector and a smoke test. The public demo shows the interface and plugin catalog. Model access requires the owner's code. Use your own Cloudflare account and Mac to try it.
+
 ### Start with your assistant
 
 On Mac, install Node.js 24.22.3 or later in the 24.x line and npm. Double-click [JARVIS.command](macos/JARVIS.command). Codex is optional.
