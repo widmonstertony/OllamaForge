@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([switch]$PrepareOnly, [switch]$SkipConnect)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Strata-WindowsRuntime.ps1')
+. (Join-Path $PSScriptRoot 'windows\Strata-WindowsRuntime.ps1')
 if (-not $SkipConnect) {
     & (Resolve-OllamaForgeNode) (Join-Path $PSScriptRoot 'connect.mjs') --no-shortcut
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

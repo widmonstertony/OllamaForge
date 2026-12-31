@@ -3,7 +3,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $nodeExe = (Get-Command node -ErrorAction Stop).Source
-$adapterRunner = Join-Path $PSScriptRoot 'run-codex-ollama-adapter.mjs'
+$adapterRunner = Join-Path $PSScriptRoot 'src\codex\run-codex-ollama-adapter.mjs'
 $runtimeDir = Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath('UserProfile') }) 'CodexOllama'
 $stderrLog = Join-Path $runtimeDir 'codex-ollama-adapter.stderr.log'
 

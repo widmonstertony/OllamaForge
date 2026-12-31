@@ -12,7 +12,7 @@ function Write-State([string]$Message) {
 function Get-Health([string]$Url) {
     try { Invoke-RestMethod -Uri $Url -TimeoutSec 3 } catch { $null }
 }
-. (Join-Path $PSScriptRoot 'Strata-GameMode.ps1')
+. (Join-Path $PSScriptRoot 'windows\Strata-GameMode.ps1')
 $previousState = ''
 Write-State 'Supervisor started with game detection for the local IQ3_S model. No downloads or Codex restart.'
 Write-State 'ON DEMAND: no automatic model load at login or after gaming.'
@@ -32,12 +32,12 @@ do {
             $ollama = Get-Health 'http://127.0.0.1:11434/api/version'
             $bridge = Get-Health 'http://127.0.0.1:11436/health'
             if (-not $ollama.version -or $bridge.service -ne 'ollamaforge-strata-bridge' -or $bridge.contextPolicy -ne 'desktop-v1' -or $bridge.desktopControl -ne 'native-v1') {
-                & (Join-Path $PSScriptRoot 'Setup-Strata.ps1') -InfrastructureOnly
+                & (Join-Path $PSScriptRoot 'windows\Setup-Strata.ps1') -InfrastructureOnly
             }
             # Explicit launchers (-Once) and local Codex requests can still cold-start.
             if ($Once -and !$strata) {
                 Write-State 'Starting the saved Strata preset.'
-                & (Join-Path $PSScriptRoot 'Setup-Strata.ps1') -RuntimeOnly
+                & (Join-Path $PSScriptRoot 'windows\Setup-Strata.ps1') -RuntimeOnly
                 $strata = Get-Health 'http://127.0.0.1:8080/health'
             }
             # Do not replace another model or restart a model that is still loading.

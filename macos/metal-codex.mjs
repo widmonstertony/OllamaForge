@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMetalCatalog, hybridEndpoint } from '../codex-hybrid-config.mjs';
-import { atomicWrite } from '../ollama-chatgpt-hybrid.mjs';
+import { createMetalCatalog, hybridEndpoint } from '../src/codex/codex-hybrid-config.mjs';
+import { atomicWrite } from '../src/codex/ollama-chatgpt-hybrid.mjs';
 import { connect, resolveCodexExecutable } from '../connect.mjs';
 import { localCodexLaunch, restoreNativeCodex } from './native-codex.mjs';
 import { findCodexApplicationName } from './install-direct-shortcut.mjs';
@@ -130,7 +130,7 @@ function installAdapterAgent() {
   const runtimeRunner = path.join(stateDir, 'run-codex-ollama-adapter.mjs');
   let changed = false;
   for (const name of ['codex-ollama-adapter.mjs', 'run-codex-ollama-adapter.mjs', 'codex-local-context.mjs']) {
-    const source = fs.readFileSync(path.join(root, name));
+    const source = fs.readFileSync(path.join(root, 'src/codex', name));
     const target = path.join(stateDir, name);
     if (!fs.existsSync(target) || !source.equals(fs.readFileSync(target))) {
       fs.writeFileSync(target, source, {mode:0o600});
@@ -162,7 +162,7 @@ function installGatewayAgent() {
   const target = path.join(stateDir, 'codex-hybrid-gateway.mjs');
   let changed = false;
   for (const name of ['codex-hybrid-gateway.mjs', 'codex-local-runtime.mjs']) {
-    const source = fs.readFileSync(path.join(root, name));
+    const source = fs.readFileSync(path.join(root, 'src/codex', name));
     const file = path.join(stateDir, name);
     if (!fs.existsSync(file) || !source.equals(fs.readFileSync(file))) {
       fs.writeFileSync(file, source, {mode:0o600});

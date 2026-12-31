@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Strata-WindowsRuntime.ps1')
+. (Join-Path $PSScriptRoot 'windows\Strata-WindowsRuntime.ps1')
 try {
     $node = Resolve-OllamaForgeNode
     Set-Location -LiteralPath $PSScriptRoot
@@ -7,7 +7,7 @@ try {
     if (Test-Path -LiteralPath $settingsFile) {
         $saved = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
         if ($saved.baseURL -eq 'http://127.0.0.1:8084/v1' -and $saved.model -eq 'qwen4-35b-a3b-compact') {
-            & (Join-Path $PSScriptRoot 'Connect-DeepSeekQwen4.ps1') -EnsureServiceOnly
+            & (Join-Path $PSScriptRoot 'windows\Connect-DeepSeekQwen4.ps1') -EnsureServiceOnly
         } elseif ($saved.baseURL -eq 'http://127.0.0.1:8080/v1') {
             $health = $null
             try { $health = Invoke-RestMethod 'http://127.0.0.1:8080/health' -TimeoutSec 3 } catch { }

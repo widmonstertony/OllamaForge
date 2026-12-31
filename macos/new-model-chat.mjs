@@ -3,7 +3,7 @@ import path from 'node:path';
 import flash from './flash-next.json' with { type: 'json' };
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { connectCodex } from '../codex-app-server.mjs';
+import { connectCodex } from '../src/codex/codex-app-server.mjs';
 
 const executable = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
 const choices = new Map([

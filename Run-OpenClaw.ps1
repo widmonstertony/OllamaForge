@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Strata-WindowsRuntime.ps1')
+. (Join-Path $PSScriptRoot 'windows\Strata-WindowsRuntime.ps1')
 $node = Resolve-OllamaForgeNode
 $saved = Get-Content -LiteralPath (Join-Path $PSScriptRoot '.runtime\strata-assistants.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $needle = Join-Path $PSScriptRoot '.runtime\openclaw\node_modules\openclaw\openclaw.mjs'
@@ -16,7 +16,7 @@ while ($true) {
             $process = Get-Process -Id $ownerPid -ErrorAction SilentlyContinue
         } while ($process -and $process.StartTime -eq $started)
     } else {
-        & $node (Join-Path $PSScriptRoot 'strata-assistants.mjs') serve-openclaw
+        & $node (Join-Path $PSScriptRoot 'src\openclaw\strata-assistants.mjs') serve-openclaw
         if ($LASTEXITCODE -eq 78) { exit 78 }
     }
     Write-Output 'OpenClaw exited; the background supervisor will recover it in five seconds.'

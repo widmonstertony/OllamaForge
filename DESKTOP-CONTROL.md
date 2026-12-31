@@ -33,16 +33,16 @@ receipts live in an ignored `.ollamaforge-desktop-tests/<id>/` directory.
 
 - **Native:** Open `nativeFile` in Notepad. Through Computer Use, click the editor,
   append `markerA`, and save with Ctrl+S. Run
-  `node desktop-smoke.mjs native <manifest> 1`. Close only this saved test tab,
+  `node src/codex/desktop-smoke.mjs native <manifest> 1`. Close only this saved test tab,
   reopen the file, bind the newly observed window, append `markerB` and save.
-  Run `node desktop-smoke.mjs native <manifest> 2`. Leave unrelated documents alone.
-- **Chrome:** Run `node desktop-smoke.mjs serve <manifest>`. Open the displayed
+  Run `node src/codex/desktop-smoke.mjs native <manifest> 2`. Leave unrelated documents alone.
+- **Chrome:** Run `node src/codex/desktop-smoke.mjs serve <manifest>`. Open the displayed
   loopback URL with the Chrome plugin, enter the displayed marker, click Verify,
-  and observe PASS. Run `node desktop-smoke.mjs chrome <manifest>`.
+  and observe PASS. Run `node src/codex/desktop-smoke.mjs chrome <manifest>`.
 - **GitHub:** On a repository the user authorized for these tests, use the GitHub
   plugin to create `githubBranch` from its default branch and create `githubFile`
   containing `githubContent`. Run
-  `node desktop-smoke.mjs github <manifest> <repo>` to fetch that branch and read
+  `node src/codex/desktop-smoke.mjs github <manifest> <repo>` to fetch that branch and read
   the uploaded marker back through Git. This does not change the checked-out
   branch or push the main branch. Delete only this disposable test branch after
   checking its remote tip still equals the verified commit.
@@ -51,12 +51,12 @@ If GitHub connector writes return `403 Resource not accessible by integration`,
 do not confuse the connector's installation permissions with the user's push
 permission and do not keep retrying that endpoint. Use the computer's existing
 authenticated Git/GitHub CLI for writes. The packaged fallback is
-`node desktop-smoke.mjs github-write <manifest> <repo>`: it writes only the
+`node src/codex/desktop-smoke.mjs github-write <manifest> <repo>`: it writes only the
 disposable branch, then independently fetches and verifies its marker. It never
 copies tokens, changes connector permissions, or pushes the default branch.
 An unconfigured computer must sign in to its own GitHub account first.
 
-Finally run `node desktop-smoke.mjs verify <manifest>`. It exits unsuccessfully
+Finally run `node src/codex/desktop-smoke.mjs verify <manifest>`. It exits unsuccessfully
 if any real component receipt is missing. Unit tests do not constitute an
 on-device pass. Stop the loopback server and close only the agent-created test
 tabs. Existing app permission prompts, locked desktops, disconnected Chrome and
