@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { wechatTools, wantsWeChat } from './deepseek-wechat-mcp.mjs';
+import { wechatTools, wantsWeChat } from './src/harness/deepseek-wechat-mcp.mjs';
 export const name = 'ollamaforge-qwen27b-control-tools';
 export const inject = ['llm'];
 

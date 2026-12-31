@@ -8,6 +8,20 @@ Choose cloud or local models from one Codex desktop picker. Connect OpenClaw and
 
 ![OllamaForge · Codex → Gateway → Cloud / Local](docs/route.svg)
 
+## Find your way around
+
+| Task | Start here |
+| --- | --- |
+| Switch between cloud and local models | [Hybrid guide](HYBRID.md) · [Codex modules](src/codex/) |
+| Connect OpenClaw or JARVIS | [OpenClaw integration](src/openclaw/) · [Strata](src/strata/) |
+| Work on DeepSeek Harness | [Launcher](deepseek-harness.mjs) · [Helpers](src/harness/) · [Progress UI](deepseek-progress/) |
+| Find installers and model templates | [Windows](windows/) · [macOS](macos/) · [Model templates](models/) |
+| Run regression tests | Run `npm test` from the repository root. See [tests](tests/). |
+
+The Windows Strata integration installs the official OpenClaw runtime on demand. This repository supplies the connection, startup and readiness checks. Account settings, conversations and personal briefing schedules stay on your machine.
+
+Existing shortcuts, login services and saved Harness profiles use stable paths at the repository root. Keep those files in place and run the same npm commands from the root after updating.
+
 **Optional unified picker on Windows and macOS:** [Enable the live desktop gateway](HYBRID.md)
 with `npm run hybrid:enable` after local setup. Silent login startup, cloud discovery and lazy local inference.
 
@@ -269,14 +283,14 @@ First-time deployment checks the new checkout's directory permissions before ins
 For the standalone text-only loopback API, start SC117's Compact model with the command below. The installer verifies pinned model and runtime checksums.
 
 ```powershell
-.\Start-Qwen4Compact.ps1 -Install -Lazy
+.\windows\Start-Qwen4Compact.ps1 -Install -Lazy
 ```
 
 Open <http://127.0.0.1:8084/> or connect an OpenAI-compatible client to `http://127.0.0.1:8084/v1` with model ID `qwen4-35b-a3b-compact`. The default uses 131072 context, int8 KV, one slot, reasoning off and drafting off. Add `-Context 262144` for longer inputs. Subsequent starts can omit `-Install`. Lazy loading releases VRAM after five idle minutes. Set `-DataDirectory` on installation and subsequent starts to use a different SSD. Existing DeepSeek and Codex connections keep their own settings.
 
 On the tested laptop, three Chinese prompts with 256 generated tokens each reached 109–112 output tokens/s with plain decoding and 76–83 with MTP at 128K. A 21,545-token synthetic conversation took 7 seconds to first text, then 0.11 seconds on follow-up with 21,800 cached tokens. At 256K, one 259,632-token retrieval test returned the correct identifier after 93 seconds of initial prompt processing.
 
-For a connection-only update after installing the model, run `.\Connect-DeepSeekQwen4.ps1`. The shortcut starts the model service in the background on demand. Desktop controls use the Windows accessibility tree and browser controls use Chrome DevTools.
+For a connection-only update after installing the model, run `.\windows\Connect-DeepSeekQwen4.ps1`. The shortcut starts the model service in the background on demand. Desktop controls use the Windows accessibility tree and browser controls use Chrome DevTools.
 
 In DeepSeek Harness, the 128K Compact model can generate up to 16,384 tokens per request, shared between thinking and the answer. Compaction summaries retain their separate 2,048-token limit.
 
@@ -563,17 +577,17 @@ and a text response. After native file edits, other files may still be edited.
 Review uncertain effects manually. `npm run stop:deepseek` pauses recovery
 until an explicit launch, which discards old continuation receipts.
 
-For long Qwen 3.8 27B coding sessions, `deepseek-working-context.mjs` can be
+For long Qwen 3.8 27B coding sessions, `src/harness/deepseek-working-context.mjs` can be
 registered for an explicit session ID with a private compaction service.
 It checks for large tool histories at step boundaries. It keeps user input,
 prior checkpoints, recent work and the latest native edit in the active prompt.
 Older tool spans are represented by invocation counts. Their original events
 remain in the session log. This trades one cache rebuild for a smaller prompt
 on subsequent steps. The model's 131,072-token input and output budget stays
-unchanged. Run `node test-deepseek-working-context.mjs` to check the selection
+unchanged. Run `node tests/test-deepseek-working-context.mjs` to check the selection
 rules and, with Harness installed, a synthetic native session.
 
-The local Web profile can load `deepseek-mlx-watchdog.mjs` through a Cordis
+The local Web profile can load `src/harness/deepseek-mlx-watchdog.mjs` through a Cordis
 plugin. Call `install(sdkModuleURL, record)` with the absolute file URL of the
 installed pi-ai adapter and register the returned cleanup on disposal.
 Only the local 27B chat endpoint on port 3091 receives progress credit.
@@ -581,7 +595,7 @@ Increasing prefill or decode counters reset the pending SDK idle timer.
 Repeated comments, empty heartbeats and unrelated traffic do not. The
 integration leaves the normal wire timeout and model output intact.
 It checks the adapter call sites in memory and declines installation on an
-unrecognized SDK. Run `node test-deepseek-mlx-watchdog.mjs` with Harness
+unrecognized SDK. Run `node tests/test-deepseek-mlx-watchdog.mjs` with Harness
 installed to exercise its actual timeout logic with synthetic streams.
 
 The optional `harness_qwen_decode.py` helper runs in the dedicated MLX worker.
@@ -589,15 +603,15 @@ Calling `install()` before server startup groups the six query heads sharing
 each key matrix for single-token decoding at 8K and above. It checks the MLX
 versions, tensor shapes, mask and 4-bit cache format first. Set
 `OLLAMAFORGE_QWEN_GROUPED_DECODE=0` for the worker to use stock operations
-at its next start. Run `python test-harness-qwen-decode.py` in the MLX
+at its next start. Run `python tests/test-harness-qwen-decode.py` in the MLX
 environment for synthetic kernel comparisons. End-to-end rates also depend
 on the prompt, model weights, other layers and concurrent work.
 
-`deepseek-recovery.mjs` provides a conservative recovery helper: it snapshots a
+`src/harness/deepseek-recovery.mjs` provides a conservative recovery helper: it snapshots a
 valid session log, keeps source files, verifies copied files with SHA-256 and
 refuses conflicting destination files before writing. `working_directory` changes
 the effective directory, but does not change a session's sandbox write boundary.
-For a legacy test session, `deepseek-migrate-session.mjs` uses the official seed API
+For a legacy test session, `src/harness/deepseek-migrate-session.mjs` uses the official seed API
 to create a continuation in the real project with its full event history inherited;
 the original session remains available. Migration requests and receipts stay in the
 ignored local runtime. Ordinary launches do not migrate other sessions.
@@ -723,7 +737,7 @@ only changes a browser-local counter. Incoming messages never initiate a
 Harness task or an outgoing message. Run `npm run test:wechat-inbox` for
 offline tests with synthetic messages.
 
-After configuring Harness, run `node test-deepseek-wechat.mjs` to exercise
+After configuring Harness, run `node tests/test-deepseek-wechat.mjs` to exercise
 all 25 routes with a simulated peer. The following modes provide more coverage.
 
 | Option | What the test runs |

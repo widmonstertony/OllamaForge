@@ -3,10 +3,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { startHybridGateway } from './codex-hybrid-gateway.mjs';
-import { startAdapter } from './codex-ollama-adapter.mjs';
-import { startBridge, STRATA_MODEL } from './strata-codex-bridge.mjs';
-import { strataCatalogEntry } from './strata-config.mjs';
+import { startHybridGateway } from './src/codex/codex-hybrid-gateway.mjs';
+import { startAdapter } from './src/codex/codex-ollama-adapter.mjs';
+import { startBridge, STRATA_MODEL } from './src/strata/strata-codex-bridge.mjs';
+import { strataCatalogEntry } from './src/strata/strata-config.mjs';
 
 export const root = path.dirname(fileURLToPath(import.meta.url));
 export const state = path.join(root, '.runtime', 'desktop-hybrid');

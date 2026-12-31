@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { atomicWrite, decodedTopString } from '../ollama-chatgpt-hybrid.mjs';
+import { atomicWrite, decodedTopString } from '../src/codex/ollama-chatgpt-hybrid.mjs';
 import { findCodexApplicationName } from './install-direct-shortcut.mjs';
 
 export function restoreNativeCodex(configPath) {

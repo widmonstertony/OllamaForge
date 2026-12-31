@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { restoreNativeCodex } from './native-codex.mjs';
 
-export * from '../ollama-chatgpt-hybrid.mjs';
+export * from '../src/codex/ollama-chatgpt-hybrid.mjs';
 
 const isDirectRun = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (isDirectRun) {

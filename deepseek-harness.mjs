@@ -4,12 +4,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { installHarness } from './deepseek-install.mjs';
+import { installHarness } from './src/harness/deepseek-install.mjs';
 import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
 import { FLASH48_PROVIDER, FLASH48_MODEL, FLASH48_URL, ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
-import { webTimeoutPatch } from './deepseek-stall.mjs';
+import { webTimeoutPatch } from './src/harness/deepseek-stall.mjs';
 import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
-import { wechatEntries } from './deepseek-wechat-mcp.mjs';
+import { wechatEntries } from './src/harness/deepseek-wechat-mcp.mjs';
 
 export const DSH_VERSION = '0.4.0-rc.1';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
@@ -313,7 +313,7 @@ installLocalInferenceFetch(new URL(${JSON.stringify(pathToFileURL(SETTINGS).href
     '--patch', PATCH, '--patch', path.join(RUNTIME, `${profile}-guard.patch.yml`), ...extra];
 }
 function windowsBackground(action = []) {
-  return windowsScript('Start-DeepSeekHarness.ps1', action);
+  return windowsScript('windows/Start-DeepSeekHarness.ps1', action);
 }
 function windowsScript(script, action = []) {
   const env = { ...process.env };
@@ -429,24 +429,24 @@ export async function connectHarness(options) {
     connection.flash48 = FLASH48_MODEL;
   const sourceHash = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-stall.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-stall.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-compaction.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-migrate-session.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-migrate-session.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-wechat-mcp.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-wechat-mcp.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-cold-view.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-cold-view.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-turn-resume.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'package.json')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'index.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'wechat-inbox.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'client.js')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-loop-breaker.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-loop-breaker.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
   const inferenceURL = JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers[PRIMARY_LOCAL_PROVIDER].baseURL;
   const settings = JSON.stringify({ ...connection, inferenceURL, port: options.port, workspace, sourceHash }, null, 2) + '\n';
@@ -527,7 +527,7 @@ function writeHarnessProfiles(patch, settings, workspace) {
     const migration = path.join(RUNTIME, 'migration-request.json');
     if (profile === 'web' && fs.existsSync(migration)) {
       guards[0].inject.push('ollamaforgeMigrationReady');
-      guards.push({ insert: [{ id: 'ollamaforge-session-migration', name: pathToFileURL(path.join(ROOT, 'deepseek-migrate-session.mjs')).href, config: { requestFile: migration } }] });
+      guards.push({ insert: [{ id: 'ollamaforge-session-migration', name: pathToFileURL(path.join(ROOT, 'src/harness/deepseek-migrate-session.mjs')).href, config: { requestFile: migration } }] });
     }
     fs.writeFileSync(path.join(RUNTIME, `${profile}-guard.patch.yml`), yaml.dump(guards, { schema, noRefs: true, lineWidth: -1 }));
   }
@@ -764,12 +764,12 @@ if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process
       ? savedHarnessOptions(parsed, process.argv.includes('--port')) : parsed;
     if (options.command === 'shortcut') {
       if (process.platform !== 'win32') throw new Error('Desktop hotkeys are supported on Windows.');
-      windowsScript('Install-DeepSeekShortcut.ps1');
+      windowsScript('windows/Install-DeepSeekShortcut.ps1');
     } else if (options.command === 'repair-workspace') {
       if (process.platform !== 'win32') throw new Error('The directory-permission repair is for Windows only.');
       const saved = fs.existsSync(SETTINGS) ? JSON.parse(fs.readFileSync(SETTINGS)) : {};
       const workspace = resolveProjectWorkspace(options.workspace ?? saved.workspace ?? ROOT);
-      windowsScript('Repair-DeepSeekWorkspace.ps1', ['-Path', workspace, ...(options.apply ? ['-Apply'] : []), '-BackupDirectory', path.join(RUNTIME, 'recovery', 'workspace-permissions')]);
+      windowsScript('windows/Repair-DeepSeekWorkspace.ps1', ['-Path', workspace, ...(options.apply ? ['-Apply'] : []), '-BackupDirectory', path.join(RUNTIME, 'recovery', 'workspace-permissions')]);
     } else if (options.command === 'serve') serveHarness();
     else if (options.command === 'recover') await recoverHarness();
     else if (options.command === 'stop') {

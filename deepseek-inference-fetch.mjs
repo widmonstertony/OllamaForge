@@ -1,8 +1,8 @@
-import { projectColdHistory } from './deepseek-cold-view.mjs';
+import { projectColdHistory } from './src/harness/deepseek-cold-view.mjs';
 import { projectLocalTools } from './deepseek-local-tools.mjs';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { BACKSTOP_MS, monitoredFetch } from './deepseek-stall.mjs';
+import { BACKSTOP_MS, monitoredFetch } from './src/harness/deepseek-stall.mjs';
 import { createRequire } from 'node:module';
 
 export const FLASH48_PROVIDER = 'ollamaforge-local-flash48';

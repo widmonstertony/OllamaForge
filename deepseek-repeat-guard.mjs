@@ -1,4 +1,4 @@
-import {loopBreaker} from './deepseek-loop-breaker.mjs';
+import {loopBreaker} from './src/harness/deepseek-loop-breaker.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { requestShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';

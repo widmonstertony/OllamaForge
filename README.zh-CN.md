@@ -8,6 +8,20 @@
 
 ![OllamaForge · Codex → Gateway → Cloud / Local](docs/route.svg)
 
+## 从哪里开始
+
+| 你想做什么 | 入口 |
+| --- | --- |
+| 在 Codex 里切换云端和本地模型 | [混合模式](HYBRID.md#中文) · [Codex 源码](src/codex/) |
+| 连接小龙虾或 JARVIS | [OpenClaw 接入](src/openclaw/) · [Strata](src/strata/) |
+| 修改 DeepSeek Harness | [启动入口](deepseek-harness.mjs) · [辅助模块](src/harness/) · [进度界面](deepseek-progress/) |
+| 找安装脚本或模型模板 | [Windows](windows/) · [macOS](macos/) · [模型模板](models/) |
+| 跑回归测试 | 在仓库根目录执行 `npm test`，测试放在 [tests](tests/) |
+
+Windows 的 Strata 集成按需安装官方 OpenClaw 运行包。仓库只提供接入、启动和就绪检查。个人账号、会话、消息及晨报配置留在本机。
+
+已有的快捷方式、登录任务和 Harness 配置依赖根目录里的一些固定路径。升级时请保留这些文件，从仓库根目录运行原来的 npm 命令。
+
 **Windows / macOS 可选统一菜单**：配置好本地模型后执行 `npm run hybrid:enable`。
 详见[动态混合网关](HYBRID.md#中文)：登录静默自启，官方目录自动刷新，本地按需加载。
 
@@ -241,14 +255,14 @@ npm run deploy:qwen4-deepseek
 也可单独运行本地文字聊天服务。默认使用 128K、int8 KV、单会话、关闭思考和推测解码。下载使用固定版本和 SHA-256 校验。
 
 ```powershell
-.\Start-Qwen4Compact.ps1 -Install -Lazy
+.\windows\Start-Qwen4Compact.ps1 -Install -Lazy
 ```
 
 打开 <http://127.0.0.1:8084/> 聊天。API 地址为 `http://127.0.0.1:8084/v1`，模型 ID 为 `qwen4-35b-a3b-compact`，实际加载 SC117 的 Compact abliterated 权重。下次启动可省略 `-Install`。`-Lazy` 在收到请求时加载模型，空闲五分钟后释放显存。需要更长输入时加 `-Context 262144`。可用 `-DataDirectory` 指定 SSD 目录，后续启动使用同一目录。已有 DeepSeek 工作区及 Codex 连接继续使用原来的配置。
 
 在上述笔记本上，三道中文题各生成 256 个 token，128K 档实测普通解码 109–112 token/s，新版 MTP 为 76–83 token/s。一次 21,545-token 的合成长输入耗时约 7 秒出首字，续聊复用 21,800 个 token 后首字约 0.11 秒。256K 档通过了 259,632-token 的单次检索测试，首次读取耗时 93 秒。
 
-模型已安装时，可用 `.\Connect-DeepSeekQwen4.ps1` 单独更新连接。图标会按需在后台启动模型服务。文字模型通过 Windows 辅助功能树操作桌面，通过 Chrome DevTools 操作网页。
+模型已安装时，可用 `.\windows\Connect-DeepSeekQwen4.ps1` 单独更新连接。图标会按需在后台启动模型服务。文字模型通过 Windows 辅助功能树操作桌面，通过 Chrome DevTools 操作网页。
 
 在 DeepSeek Harness 中，128K Compact 每次模型请求最多可生成 16,384 token，思考和正文共用这份预算。摘要的上限仍是 2,048 token。
 
@@ -470,9 +484,9 @@ macOS 可通过登录代理定期运行 `node deepseek-harness.mjs recover`。
 之前用原生工具修改过文件时，续跑可以处理其他文件。结果不确定的操作请先人工核对。
 `npm run stop:deepseek` 会暂停恢复，下一次主动启动会丢弃旧的续跑标记。
 
-`deepseek-recovery.mjs` 提供保守的迁移辅助：备份有效会话日志、保留源文件、逐个校验
+`src/harness/deepseek-recovery.mjs` 提供保守的迁移辅助：备份有效会话日志、保留源文件、逐个校验
 SHA-256，目标文件有冲突时先拒绝，不覆盖用户已有内容。`working_directory` 只改变当前
-目录，不改变会话的沙箱写入边界。需要迁移旧测试会话时，`deepseek-migrate-session.mjs`
+目录，不改变会话的沙箱写入边界。需要迁移旧测试会话时，`src/harness/deepseek-migrate-session.mjs`
 使用官方会话种子接口，在真实项目中创建继承完整事件历史的续接会话；原会话保留。
 迁移请求和校验记录只放在本机忽略提交的运行时目录，普通启动不会自动迁移其他会话。
 

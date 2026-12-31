@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { atomicWrite } from './ollama-chatgpt-hybrid.mjs';
+import { atomicWrite } from './src/codex/ollama-chatgpt-hybrid.mjs';
 
 export const name = 'ollamaforge-restart-guard';
 export const inject = ['agents', 'webServer'];

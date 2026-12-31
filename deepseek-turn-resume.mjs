@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isShellLoopWrapUp, requestShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
-import { atomicWrite } from './ollama-chatgpt-hybrid.mjs';
-import { monitoredStream, stallPolicy, STALL_CODE, ROUTER_CODE } from './deepseek-stall.mjs';
+import { atomicWrite } from './src/codex/ollama-chatgpt-hybrid.mjs';
+import { monitoredStream, stallPolicy, STALL_CODE, ROUTER_CODE } from './src/harness/deepseek-stall.mjs';
 import { agentRoute, localProvider, MLX_KV4_MODEL } from './deepseek-inference-fetch.mjs';
 
 export const name = 'ollamaforge-turn-resume';
@@ -305,7 +305,7 @@ function prematureStop(events, turn, cwd, current) {
 }
 
 export function apply(ctx) {
-  const runtime = fileURLToPath(new URL('./.runtime/deepseek-harness/', import.meta.url));
+  const runtime = fileURLToPath(new URL('./.runtime/deepseek-harness', import.meta.url));
   installResume(ctx, runtime, process.env.OLLAMAFORGE_WEB_RECOVER === '1');
 }
 

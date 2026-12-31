@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { connectHarness, launchHarness, ROOT, RUNTIME, resolveProjectWorkspace, savedHarnessOptions, parseHarnessArgs } from '../deepseek-harness.mjs';
-import { atomicWrite } from '../ollama-chatgpt-hybrid.mjs';
+import { atomicWrite } from '../src/codex/ollama-chatgpt-hybrid.mjs';
 import { QWEN4_MODEL } from '../deepseek-qwen4-tools.mjs';
 
 const backends = new Map([

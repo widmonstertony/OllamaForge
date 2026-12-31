@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { atomicWrite, decodedTopString, setTopValue } from './ollama-chatgpt-hybrid.mjs';
+import { atomicWrite, decodedTopString, setTopValue } from './src/codex/ollama-chatgpt-hybrid.mjs';
 import { findCodexApplicationName, installDirectShortcut } from './macos/install-direct-shortcut.mjs';
-import { resolveOllamaExecutable } from './setup.mjs';
+import { resolveOllamaExecutable } from './src/codex/setup.mjs';
 import { localCodexLaunch, restoreNativeCodex } from './macos/native-codex.mjs';
-import { configureStrata, strataEnabled } from './strata-config.mjs';
-import { STRATA_MODEL } from './strata-codex-bridge.mjs';
-import { installLocalProfile, LOCAL_PROFILE } from './native-model-isolation.mjs';
+import { configureStrata, strataEnabled } from './src/strata/strata-config.mjs';
+import { STRATA_MODEL } from './src/strata/strata-codex-bridge.mjs';
+import { installLocalProfile, LOCAL_PROFILE } from './src/codex/native-model-isolation.mjs';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const endpoint = 'http://127.0.0.1:11434/api/codex/v1';
@@ -304,7 +304,7 @@ function installShortcut(platform = process.platform) {
   if (platform === 'win32') {
     const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const environment = { ...process.env }; delete environment.PSModulePath;
-    run(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(rootDir, 'Install-WindowsShortcuts.ps1')], { env: environment });
+    run(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(rootDir, 'windows/Install-WindowsShortcuts.ps1')], { env: environment });
     return 'Codex（官方云端）';
   }
   if (platform === 'darwin') return installDirectShortcut();
