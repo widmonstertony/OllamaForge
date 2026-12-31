@@ -6,13 +6,20 @@
 
 **OllamaForge 把你电脑上的模型接到个人助理。** 我平时在手机上找 JARVIS，问它最近错过了什么、哪些消息需要回复。需要写代码时，再让 DeepSeek Harness 或 Codex 使用同一台电脑上的模型。
 
-### 用手机和 Mac 上的模型聊天
+### 手机网页也能选择本机和云端模型
 
-[查看 Tony 的实际部署](https://tonytan.me/jarvis)　[部署自己的版本](src/cloudflare/README.md#中文)　[查看示例源码](src/cloudflare)
+[查看实际部署](https://tonytan.me/jarvis)　[生成部署命令](https://widmonstertony.github.io/OllamaForge/?lang=zh#cloudflare)　[中文教程与架构图](src/cloudflare/README.md#中文)　[查看源码](src/cloudflare)
 
-Mac 主动连到 Cloudflare　手机浏览器通过这条连接向本地模型提问　无需开放家里的入站端口
+在手机打开自己部署的网页　输入访问码后默认使用 Mac 上的模型　出门后 Mac 休眠也可以手动选择云端模型开始新对话
 
-示例附带独立网页　Worker　Mac 连接器和实测命令　在线案例可浏览插件和作品　私人聊天需要机主的访问码
+| 选择 | Worker 验证访问码后的路径 | 所需条件 |
+| --- | --- | --- |
+| 本机 | Durable Object 通过 Mac 主动建立的连接转发到 Ollama 或 OllamaForge | Mac 保持唤醒并运行本地模型 |
+| Workers AI | 通过 AI 绑定调用千问或 GPT OSS | 部署时加上 `--workers-ai` 并在网页选中云端模型 |
+
+切换模型会清空网页对话　本机失败不会自动转到云端　两条路径都经过能读取正文的 Cloudflare　可选 D1 或 R2 手动加密备份　默认关闭　网页没有 OpenClaw 邮箱和桌面权限
+
+开源示例含独立[网页](src/cloudflare/chat.html)和[验收测试](tests/test-cloudflare.mjs)　线上案例另有私人界面和公开插件目录　聊天需要机主的访问码
 
 ### 从个人助理开始
 

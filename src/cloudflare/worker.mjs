@@ -1,5 +1,6 @@
+import {archive,backend} from './archive.mjs';
 import html from './chat.html';
-import {question, errors, MODEL, MAX_BYTES} from './protocol.mjs';
+import {question, errors, MODEL, MAX_BYTES, cloudModels} from './protocol.mjs';
 
 const headers = {'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'no-referrer', 'X-Frame-Options':'DENY'};
@@ -27,6 +28,30 @@ async function readBody(request) {
   return JSON.parse(new TextDecoder().decode(bytes.subarray(0,n)));
 }
 
+// A cloud turn must be explicitly selected. Never copy a local request on failure.
+function cloudEnabled(env) {
+  return env.CLOUD_CHAT === 'on' && typeof env.AI?.run === 'function';
+}
+async function cloudChat(env,model,input) {
+  const error=(status,message)=>reply({error:{message}},status);
+  try {
+    const settings={...input,stream:false,reasoning_effort:'low'};
+    const data=await env.AI.run(model,settings);
+    const choice=data?.choices?.[0];
+    const content=choice?.message?.content ?? data?.response ??
+      data?.output?.find(item=>item.type==='message')?.content?.find(c=>c.type==='output_text')?.text;
+    if(typeof content!=='string' || !content.trim())
+      return error(502,'云端没有返回正文 请缩短问题或更换模型');
+    return reply({id:'chatcmpl-'+crypto.randomUUID(),created:Math.floor(Date.now()/1000),
+      object:'chat.completion',model,choices:[{index:0,message:{role:'assistant',content:content.trim()},
+      finish_reason:choice?.finish_reason==='length'?'length':'stop'}]});
+  } catch (e) {
+    const limit=e?.status===429 || /quota|rate limit|neurons|exceeded|429/i.test(e?.message || '');
+    return limit ? error(429,'云端额度或频率受限 请检查 Workers AI 用量 或手动切回本机')
+                 : error(502,'云端模型暂时不可用 请稍后再试或选择其他模型');
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -39,22 +64,34 @@ export default {
         'Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
     }
     const bridge = route === 'GET /connector';
-    if (!bridge && !['GET /status','GET /v1/models','POST /v1/chat/completions'].includes(route)) return fail(404);
+    if (!bridge && !['GET /status','GET /v1/models','POST /v1/archive','POST /v1/chat/completions'].includes(route)) return fail(404);
     if (!await authenticated(request,bridge ? env.BRIDGE_HASH : env.CLIENT_HASH)) return fail(401);
-    if (route === 'GET /v1/models') return reply({object:'list',data:[{id:MODEL,object:'model',owned_by:'local'}]});
-    const relay = env.RELAY.get(env.RELAY.idFromName('private'));
+    if (route === 'GET /v1/models') return reply({object:'list',archive:backend(env),data:[
+       {id:MODEL,object:'model',owned_by:'local'},
+       ...(cloudEnabled(env)?cloudModels.map(id=>({id,object:'model',owned_by:'cloudflare'})):[])
+     ]});
+    const localRelay = () => env.RELAY.get(env.RELAY.idFromName('private'));
     try {
       if (bridge) {
         if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return fail(400);
-        return await relay.fetch('https://relay/connector',{headers:{Upgrade:'websocket'}});
+        return await localRelay().fetch('https://relay/connector',{headers:{Upgrade:'websocket'}});
       }
-      if (route === 'GET /status') return await relay.fetch('https://relay/status');
+      if (route === 'GET /status') return await localRelay().fetch('https://relay/status');
       if (!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type') || '')) return fail(400);
-      let input;
-      try { input = question(await readBody(request)); }
+      let input,model;
+       try {
+         const body=await readBody(request);
+         if (route==='POST /v1/archive') {
+           return archive(env,body,[MODEL,...(cloudEnabled(env)?cloudModels:[])],reply);
+         }
+         model=body?.model ?? MODEL;
+         if (model !== MODEL && !(cloudEnabled(env) && cloudModels.includes(model))) return fail(400);
+         input=question(model===MODEL ? body : {...body,model:MODEL});
+       }
       catch (e) { return fail(e instanceof RangeError ? 413 : 400); }
       if (!input) return fail(400);
-      const response = relay.fetch('https://relay/ask',{method:'POST',body:JSON.stringify(input)});
+      if (model !== MODEL) return cloudChat(env,model,input);
+      const response = localRelay().fetch('https://relay/ask',{method:'POST',body:JSON.stringify(input)});
       if (request.headers.get('X-OllamaForge-Wait') !== '1') return await response;
       // Whitespace keeps proxies alive during a cold start and is valid before JSON.
       const encoder = new TextEncoder();

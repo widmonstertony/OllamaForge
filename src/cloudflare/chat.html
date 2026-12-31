@@ -7,26 +7,48 @@
 <style nonce="__NONCE__">
 *{box-sizing:border-box}body{margin:auto;padding:6vh 20px;max-width:720px;font:16px/1.55 system-ui;background:#08131f;color:#e3f1ff}
 h1{margin:0;font-size:clamp(32px,6vw,48px)}p,output{color:#abc7dd}
-input,textarea,button{display:block;width:100%;margin:10px 0 24px;padding:14px;border:1px solid #365068;border-radius:12px;font:inherit;color:inherit;background:#0d2031}
+select,input,textarea,button{display:block;width:100%;margin:10px 0 24px;padding:14px;border:1px solid #365068;border-radius:12px;font:inherit;color:inherit;background:#0d2031}
 button{background:#9cead9;color:#0a2433;cursor:pointer;font-weight:600}
 button:disabled{opacity:.6}article{padding:16px 0;white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #274359}
 article.user{color:#9cead9}output{display:block;margin-bottom:16px}
+#vault{width:min(92vw,480px);color:#e7f6ff;background:#091b2a;border-radius:15px;padding:22px;border:1px solid #386278}
+#vault p{margin:12px 0}#vault button{display:inline-block;width:auto;padding:10px;margin:5px 3px 0 0;font-size:14px}
+#vault input{margin-bottom:8px}#vault hr{border:0;border-top:1px solid #386278;margin:16px 0}
+#vaultButton[hidden]{display:none}
 </style>
 <main>
 <h1>OllamaForge</h1>
-<p>Private text chat through Cloudflare to your own Mac</p>
+<p>Start with your Mac or choose a hosted model after unlocking</p>
 <form>
 <label>Access code<input type="password" required autocomplete="current-password" maxlength="64"></label>
+<button id="unlock">Unlock models</button>
+<section hidden>
+<label>Model<select></select></label>
+<p id="policy"></p><button type="button" hidden id="vaultButton">Encrypted backup</button>
 <div role="log" aria-live="polite"></div>
-<label>Your message<textarea required maxlength="4800" rows="3"></textarea></label>
-<button>Send</button>
+<label>Your message<textarea maxlength="4800" rows="3"></textarea></label>
+<button id="send">Send</button>
+</section>
 </form>
 <output role="status"></output>
 <button id="clear">Clear and lock</button>
 </main>
+<dialog id="vault" aria-labelledby="vaultTitle">
+<strong id="vaultTitle">Save recent turns</strong>
+<p>One snapshot per model up to eight turns　Keep your key separately　Lost keys cannot be recovered　Chat still passes through Cloudflare</p>
+<input id="vaultKey" aria-label="Backup key" type="password" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Generate or paste your backup key">
+<button type="button" id="vaultGenerate">Generate key</button>
+<button type="button" id="vaultReveal">Show or hide</button>
+<hr>
+<button type="button" data-command="save">Save</button>
+<button type="button" data-command="read">Restore</button>
+<button type="button" data-command="delete">Delete</button>
+<button type="button" id="vaultClose">Close</button>
+<p role="status" id="vaultNote"></p>
+</dialog>
 <script nonce="__NONCE__">
 const get=q=>document.querySelector(q);
-const form=get('form'), prompt=get('textarea'), key=get('input'), status=get('output');
+const picker=get('select'), form=get('form'), prompt=get('textarea'), key=get('input'), notice=get('output');
 let messages=[], active;
 function print(m){
   const item=document.createElement('article');
@@ -35,27 +57,57 @@ function print(m){
   get('div').append(item);
 }
 function clear(){
+  closeVault();
   active?.abort();active=null;
   messages=[];get('div').replaceChildren();form.reset();
-  status.textContent='';get('button').disabled=false;
+  picker.disabled=false;picker.replaceChildren();key.readOnly=false;
+  get('section').hidden=true;get('#unlock').hidden=false;get('#unlock').disabled=false;
+  notice.textContent='';get('#send').disabled=false;
 }
 get('#clear').onclick=clear;
 window.addEventListener('pagehide',clear);
+picker.onchange=()=>{
+  closeVault();
+  messages=[];get('div').replaceChildren();prompt.value='';notice.textContent='';
+  get('#policy').textContent=picker.value==='ollamaforge-local'
+    ? 'Cloudflare forwards text to your Mac · Switching starts a new conversation'
+    : 'Workers AI processes this conversation in the cloud · Switching starts a new conversation';
+};
 form.onsubmit=async e=>{
   e.preventDefault();
-  if(active||!prompt.value.trim())return;
+  if(active)return;
+  if(get('section').hidden){
+    const task=active=new AbortController();
+    get('#unlock').disabled=true;
+    key.readOnly=true;
+    try{
+      const r=await fetch('/v1/models',{headers:{Authorization:'Bearer '+key.value.trim()},
+        credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.any([task.signal,AbortSignal.timeout(10000)])});
+      const data=await r.json();
+      if(active!==task)return;
+      if(!r.ok)throw Error('Check your access code');
+      vaultButton.hidden=!data.archive;
+      picker.replaceChildren(...data.data.map(m=>new Option(m.owned_by==='local'?'Local Mac':'Workers AI · '+m.id.split('/').at(-1),m.id)));
+      picker.value='ollamaforge-local';picker.onchange();
+      get('section').hidden=false;get('#unlock').hidden=true;
+    }catch(err){if(active===task){notice.textContent=err.message;key.readOnly=false}}
+    finally{if(active===task){active=null;get('#unlock').disabled=false}}
+    return;
+  }
+  if(!prompt.value.trim())return;
+  picker.disabled=true;
   const task=active=new AbortController();
   const message={role:'user',content:prompt.value.trim()};
   const next=[...messages,message];
   while(next.length>15 || next.reduce((n,m)=>n+m.content.length,0)>6000)next.splice(0,2);
-  get('button').disabled=true;
-  status.textContent='Waiting for your Mac';
+  get('#send').disabled=true;
+  notice.textContent='Waiting for '+picker.selectedOptions[0].text;
   try{
     const res=await fetch('/v1/chat/completions',{
       method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
       signal:AbortSignal.any([task.signal,AbortSignal.timeout(340000)]),
       headers:{Authorization:'Bearer '+key.value.trim(),'Content-Type':'application/json','X-OllamaForge-Wait':'1'},
-      body:JSON.stringify({messages:next})
+      body:JSON.stringify({model:picker.value,messages:next})
     });
     const data=await res.json();
     if(active!==task)return;
@@ -63,9 +115,84 @@ form.onsubmit=async e=>{
     const answer=data.choices[0].message;
     messages=[...next,answer];print(message);print(answer);
     if(prompt.value.trim()===message.content)prompt.value='';
-    status.textContent=data.choices[0].finish_reason==='length'?'Reply limit reached':'';
-  }catch(err){if(active===task)status.textContent=err.message}
-  finally{if(active===task){active=null;get('button').disabled=false}}
+    notice.textContent=data.choices[0].finish_reason==='length'?'Reply limit reached':'';
+  }catch(err){if(active===task)notice.textContent=err.message}
+  finally{if(active===task){active=null;picker.disabled=false;get('#send').disabled=false}}
 };
+
+// Archive keys stay in the browser. Never include keys in prompts or in a request.
+const archiveDialog=document.getElementById('vault');
+const vaultKey=document.getElementById('vaultKey');
+const vaultButton=document.getElementById('vaultButton');
+const vaultNote=document.getElementById('vaultNote');
+const vaultModel=()=>picker.value;
+let archiveOp;
+function closeVault(){
+  archiveOp?.abort();archiveOp=null;
+  vaultKey.value='';vaultKey.type='password';vaultNote.textContent='';
+  archiveDialog.close();
+}
+vaultButton.onclick=()=>archiveDialog.showModal();
+archiveDialog.oncancel=e=>{e.preventDefault();closeVault()};
+document.getElementById('vaultClose').onclick=closeVault;
+document.getElementById('vaultReveal').onclick=()=>{vaultKey.type=vaultKey.type==='password'?'text':'password'};
+document.getElementById('vaultGenerate').onclick=()=>{
+  if(vaultKey.value&&!confirm('Replace the displayed key'))return;
+  vaultKey.value=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+  vaultKey.type='text';vaultKey.select();vaultNote.textContent='Keep this key in your password manager before saving';
+};
+const encodeBytes=bytes=>btoa(String.fromCharCode(...bytes));
+const decodeBytes=s=>Uint8Array.from(atob(s),v=>v.charCodeAt(0));
+async function archiveCipher(raw,model,content,box){
+  if(!/^[a-f0-9]{64}$/i.test(raw))throw Error('Use the generated 64 digit hex key');
+  const key=await crypto.subtle.importKey('raw',Uint8Array.from(raw.match(/../g),v=>parseInt(v,16)),'AES-GCM',false,['encrypt','decrypt']);
+  const encoder=new TextEncoder();
+  const additionalData=encoder.encode('forge-v1/'+model);
+  if(!box){
+    const bytes=encoder.encode(JSON.stringify(content));
+    if(bytes.length>23500)throw Error('Snapshot too large');
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData},key,bytes);
+    return 'v1.'+encodeBytes(iv)+'.'+encodeBytes(new Uint8Array(data));
+  }
+  try{
+    const [version,nonce,data]=box.split('.');
+    if(version!=='v1')throw Error();
+    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:decodeBytes(nonce),additionalData},key,decodeBytes(data));
+    const items=JSON.parse(new TextDecoder().decode(clear));
+    if(!Array.isArray(items)||!items.length||items.length>16||items.length%2||
+       items.some((m,i)=>m?.role!==(i%2?'assistant':'user')||typeof m.content!=='string'||!m.content.trim()||Object.keys(m).length!==2))throw Error();
+    return items;
+  }catch{throw Error('Wrong key or damaged backup')}
+}
+for(const button of archiveDialog.querySelectorAll('[data-command]'))button.onclick=async()=>{
+  if(archiveOp||active){vaultNote.textContent='Please wait';return}
+  const action=button.dataset.command, model=vaultModel();
+  if(action==='save'&&!messages.length){vaultNote.textContent='No completed turns to save';return}
+  if(!confirm({save:'Have you kept the key　Replace the backup for this model',read:'Replace this conversation with the saved turns　The next question will include recent history',delete:'Delete the remote backup for this model'}[action]))return;
+  const task=archiveOp=new AbortController();
+  vaultNote.textContent='Please wait';
+  try{
+    const body={action,model};
+    if(action==='save')body.box=await archiveCipher(vaultKey.value.trim(),model,messages);
+    if(task!==archiveOp)return;
+    const res=await fetch('/v1/archive',{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
+      headers:{Authorization:'Bearer '+key.value.trim(),'Content-Type':'application/json'},
+      body:JSON.stringify(body),signal:AbortSignal.any([task.signal,AbortSignal.timeout(15000)])});
+    const result=await res.json();
+    if(task!==archiveOp)return;
+    if(!res.ok||result.error)throw Error(result.error?.message||'Archive request failed');
+    if(action==='read'){
+      if(!result.box)throw Error('Archive request failed');
+      const restored=await archiveCipher(vaultKey.value.trim(),model,null,result.box);
+      if(task!==archiveOp||model!==vaultModel())return;
+      messages=restored;
+      get('div').replaceChildren();messages.forEach(print);
+    }
+    vaultNote.textContent={save:'Saved the recent context',read:'Restored　Close to continue',delete:'Deleted the backup'}[action];
+  }catch(e){if(task===archiveOp)vaultNote.textContent=e.message}
+  finally{if(task===archiveOp)archiveOp=null}
+};
+
 </script>
 </html>
