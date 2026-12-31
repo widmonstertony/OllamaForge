@@ -1,45 +1,130 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OllamaForge · Your personal AI assistant</title>
-<meta name="description" content="Connect OpenClaw to a local model. Reach your assistant from QQ or WeChat, and explore how JARVIS handles a private morning briefing.">
-<meta name="theme-color" content="#f8f7ef"><link rel="stylesheet" href="style.css"><script src="site.js" defer></script></head>
-<body>
-<header><a class="brand" href="#top"><i aria-hidden="true"></i>OllamaForge</a><nav><a class="wide" href="#setup" data-zh="安装">Setup</a><a href="https://github.com/widmonstertony/OllamaForge">GitHub ↗</a><button id="lang">中文</button></nav></header>
-<main id="top">
-<section class="hero">
-<div><small data-zh="开源工具　/　Windows + macOS">Open source　/　Windows + macOS</small>
-<h1><span data-zh="你的私人助理">Your personal</span><br><em>JARVIS</em></h1>
-<p class="intro" data-zh="让 OpenClaw 用你电脑上的模型回答问题。平时在 QQ、微信里找它，早上打开私人晨报，先看今天要处理的事。">Run OpenClaw on your own computer. Ask questions from QQ or WeChat. See how a private JARVIS setup turns unread messages into a morning plan.</p>
-<div class="actions"><a class="cta" href="#setup" data-zh="接入个人助理 ↓">Set up OpenClaw ↓</a><a class="doc" href="#scope" data-zh="包含哪些功能？">What’s included?</a></div></div>
-<div class="console" id="sim">
-<div class="bar"><b data-zh="JARVIS　/　一天的对话">JARVIS　/　A day in chat</b><span data-zh="虚构示例">Sample</span></div>
-<div class="switch"><button id="brief" aria-pressed="true" data-zh="晨报">Briefing</button><button id="wechat" aria-pressed="false" data-zh="微信">WeChat</button><button id="qq" aria-pressed="false">QQ</button></div>
-<div aria-live="polite"><p id="ask"></p><b id="when"></b><p id="answer"></p><p id="explain"></p></div>
-</div></section>
-<section class="features" id="scope">
-<article><small>01 / OpenClaw</small><h2 data-zh="从手机找助理">Chat from your phone</h2><p data-zh="在 Mac 上连接本地模型，按需为 QQ 或微信扫码。已有账号留在原服务，新 QQ 账号默认关闭群聊。">Connect a local model on Mac. Pair QQ or WeChat by QR when needed. Existing accounts stay with their original service. New QQ bots start with group chat off.</p></article>
-<article><small>02 / JARVIS</small><h2 data-zh="把未读整理成待办">From unread to actionable</h2><p data-zh="私人部署可以接收微信消息，汇总群聊和邮件，在手机上查看晨报。设备桥、邮箱权限、定时任务和推送要另行配置。">A private deployment can summarize group messages and email for your phone. The device bridge, mailbox permissions, schedule and notifications require separate setup.</p></article>
-<article><small>03 / Harness + Codex</small><h2 data-zh="需要时再写代码">Code when you need to</h2><p data-zh="把 DeepSeek Harness 接到本机推理服务，或在 Codex 中选择云端和本地模型。使用助理无需先配置 Codex。">Use local inference in DeepSeek Harness or switch models in Codex. The assistant runs independently of Codex.</p></article>
-</section>
-<section id="setup">
-<div><small data-zh="安装指南　/　个人助理">Setup　/　Personal assistant</small>
-<h2 data-zh="先让助理上线">Bring the assistant online</h2>
-<p id="prereq"></p>
-<a class="doc" id="readme" href="https://github.com/widmonstertony/OllamaForge#readme" data-zh="查看完整说明 ↗">Full instructions ↗</a></div>
-<div class="terminal"><div class="bar"><div><button id="mac" aria-pressed="true">macOS</button><button id="win" aria-pressed="false">Windows</button></div><button id="copy" data-zh="复制" aria-live="polite">Copy</button></div>
-<pre><code id="commands">git clone https://github.com/widmonstertony/OllamaForge.git
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OllamaForge Personal assistant guide</title>
+  <meta name="description" content="Try a private JARVIS briefing with sample data and set up OpenClaw for QQ and WeChat on your computer">
+  <link rel="stylesheet" href="style.css?v=guide2">
+  <script src="site.js?v=guide2" defer></script>
+</head>
+<body id="top">
+  <header>
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 32 25" width="28" height="22" aria-hidden="true" fill="currentColor"><path d="M7 1h25l-5 9H2zM2 14h21l-5 9H0z"/></svg>
+      OllamaForge
+    </a>
+    <nav>
+      <a class="wide" href="#setup" data-zh="安装">Setup</a>
+      <a href="https://github.com/widmonstertony/OllamaForge">GitHub</a>
+      <button id="lang" type="button">中文</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="story">
+        <small data-zh="个人助理接入指南">Personal assistant guide</small>
+        <h1><span data-zh="让 JARVIS">Bring JARVIS</span><br><span data-zh="整理你的消息">to your inbox</span></h1>
+        <p data-zh="用本机模型整理未读消息和邮件&#10;在 QQ 和微信里继续问">Start the day with a private morning brief&#10;Keep chatting in QQ or WeChat using a model on your computer</p>
+        <div class="actions">
+          <a class="cta" href="#setup" data-zh="开始安装">Get started</a>
+          <a href="#scope" data-zh="了解接入方式">How it works</a>
+        </div>
+      </div>
+
+      <div class="stage" id="sim">
+        <div class="panel">
+          <div class="bar">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M2 17h20M5 21h14M6 17a6 6 0 0 1 12 0M12 2v5M9 5l3-3 3 3M3 9l2 2M21 9l-2 2"/>
+            </svg>
+            <strong>JARVIS</strong>
+            <span data-zh="示例数据">Sample data</span>
+          </div>
+          <div class="switch">
+            <button id="brief" aria-pressed="true" data-zh="私人晨报">Briefing</button>
+            <button id="wechat" aria-pressed="false" data-zh="微信">WeChat</button>
+            <button id="qq" aria-pressed="false">QQ</button>
+          </div>
+          <div class="conversation" aria-live="polite" aria-atomic="true">
+            <p id="ask"></p>
+            <strong id="when"></strong>
+            <p id="answer"></p>
+            <p id="explain"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="scope" class="features">
+      <article>
+        <small>OpenClaw</small>
+        <h2 data-zh="从手机找助理">Chat from your phone</h2>
+        <p data-zh="在 Mac 上扫码接入 QQ 或微信&#10;已绑定的账号继续使用原服务&#10;新接入的 QQ 机器人默认关闭群聊">Pair QQ or WeChat on your Mac&#10;Existing accounts stay with their original service&#10;New QQ bots start with group chat off</p>
+      </article>
+      <article>
+        <small>JARVIS</small>
+        <h2 data-zh="把待办发到手机">Get a private brief</h2>
+        <p data-zh="微信群摘要需要单独接入设备桥&#10;邮件需要邮箱授权&#10;设好时间和推送后就能在手机上看晨报">Group summaries need a WeChat device bridge&#10;Authorize mailbox access and set up a schedule and notifications for delivery</p>
+      </article>
+      <article>
+        <small data-zh="本地模型">Local models</small>
+        <h2 data-zh="也能用来写代码">Use the same model for code</h2>
+        <p data-zh="DeepSeek Harness 可以连接本机模型&#10;Codex 可以选用本地或云端模型&#10;使用助理无需安装 Codex">Connect DeepSeek Harness to your local model or switch models in Codex&#10;The assistant works without Codex</p>
+      </article>
+    </section>
+
+    <section id="setup">
+      <div>
+        <small data-zh="安装指南">Setup guide</small>
+        <h2 data-zh="启动你的助理">Start your assistant</h2>
+        <p id="prereq"></p>
+        <a id="readme" href="https://github.com/widmonstertony/OllamaForge#readme" data-zh="查看完整说明">Full instructions</a>
+      </div>
+      <div class="terminal">
+        <div class="bar">
+          <button id="mac" aria-pressed="true">macOS</button>
+          <button id="win" aria-pressed="false">Windows</button>
+          <button id="copy" data-zh="复制命令" aria-live="polite">Copy commands</button>
+        </div>
+        <pre><code id="commands">git clone https://github.com/widmonstertony/OllamaForge.git
 cd OllamaForge
-./macos/JARVIS.command</code></pre></div>
-</section>
-<section class="faq">
-<details open><summary data-zh="已经有 JARVIS，怎么检查它？">Already running JARVIS?</summary><p data-zh="在 Mac 双击 macos/JARVIS.command。先看 QQ、微信、晨报的状态，再选 1 打开原控制台。选 2 会启动独立的 OpenClaw，使用自己的配置和会话。">On Mac, double-click macos/JARVIS.command to check QQ, WeChat and the briefing. Select 1 for the original dashboard or 2 for an independent OpenClaw with its own profile and chats.</p></details>
-<details><summary data-zh="怎么接 QQ 和微信？">How do I pair QQ or WeChat?</summary><p data-zh="Mac 入口选 3 或 4，按提示扫码。微信 ClawBot 提供私聊。读取个人微信收件箱和群消息需要另外配置设备桥。消息会经过对应平台，演示使用虚构数据。">On Mac choose 3 or 4 and follow the QR prompts. WeChat ClawBot supports direct chat. Reading a personal inbox or group history requires a separate bridge. Chat messages pass through the selected platform. This demo uses fictional data.</p></details>
-<details><summary data-zh="怎样启用桌面端的统一菜单？">How do I enable the desktop picker?</summary>
-<p data-zh="仅适用于已用 ChatGPT 登录、使用默认 OpenAI 提供商的 Windows 和 macOS 桌面端。先完成当前任务，确认 Ollama 能随登录启动，运行下方命令，再重新打开 Codex。已有自定义网关、固定目录或 API 密钥配置时请先阅读混合模式说明。">On Windows and macOS, sign in with ChatGPT using the standard OpenAI provider. Finish active work and enable Ollama at login. Run the command below and reopen Codex. Read the hybrid guide first if using a custom endpoint, pinned catalog or API key.</p><code>npm run hybrid:enable</code></details>
-<details><summary data-zh="Codex 混合网关能看到什么？">What can the Codex gateway see?</summary><p data-zh="两条路径都依赖本机网关。它能看到请求和登录标头，只应在可信电脑上启用。转给本地模型时会移除云端凭据。Codex 的账号功能和工具仍可能联网。本页演示不会连接你的电脑或模型。">Both paths depend on the gateway. It sees requests and login headers, so use a trusted machine. Cloud credentials are stripped from local inference requests. Codex tools and account features may still use the network. This demo never contacts your models.</p></details>
-<details><summary data-zh="怎样关闭 Codex 混合模式？">How do I turn off Codex hybrid mode?</summary><p data-zh="先选择云端模型作为默认值，退出 Codex，回到同一个目录和配置环境执行下方命令。保留已有会话和模型。">Select a cloud default, quit Codex and run this from the same checkout and CODEX_HOME. Chats and models stay in place.</p><code>npm run hybrid:disable</code></details>
-</section>
-</main>
-<footer><a href="https://tonytan.me/projects/ollamaforge" data-zh="项目故事 · Tony Tan ↗">Project story · Tony Tan ↗</a><a href="https://github.com/widmonstertony/OllamaForge/blob/main/LICENSE" data-zh="MIT 许可证 ↗">MIT license ↗</a></footer>
-</body></html>
+./macos/JARVIS.command</code></pre>
+      </div>
+    </section>
+
+    <section class="faq">
+      <h2 data-zh="使用说明">Using OllamaForge</h2>
+      <details open>
+        <summary data-zh="在 Mac 上打开助理">Open your assistant on Mac</summary>
+        <p data-zh="启动菜单会显示 QQ 和微信以及晨报的状态&#10;选 1 打开原来的控制台&#10;选 2 安装并打开独立的 OpenClaw&#10;选 5 测试本机模型能否回复">The launcher shows the status of QQ and WeChat and your morning brief&#10;Choose 1 for your existing dashboard&#10;Choose 2 to install or start an independent OpenClaw profile&#10;Choose 5 to test a local reply</p>
+      </details>
+      <details>
+        <summary data-zh="连接 QQ 和微信">Pair QQ and WeChat</summary>
+        <p data-zh="只需停止独立实例并保留原来的 JARVIS&#10;在 Mac 菜单选 3 接入 QQ 或选 4 接入微信 ClawBot&#10;扫码后重新启动独立实例&#10;微信 ClawBot 只支持私聊&#10;读取其他聊天需要另配设备桥&#10;真实消息会经过对应平台">Stop only the independent instance and keep the original JARVIS running&#10;On Mac choose 3 for QQ or 4 for WeChat ClawBot&#10;Scan the code and restart the independent instance&#10;WeChat ClawBot supports direct chat only&#10;Reading other chats needs a separate bridge&#10;Real messages pass through the selected platform</p>
+      </details>
+      <details>
+        <summary data-zh="在 Codex 里切换模型">Switch models in Codex</summary>
+        <p data-zh="适用于 Windows 和 macOS 桌面端&#10;使用默认 OpenAI 提供商并通过 ChatGPT 登录&#10;先完成当前任务并确认 Ollama 能随登录启动&#10;运行命令后重新打开 Codex&#10;使用自定义网关或固定模型目录或 API 密钥时请先阅读混合模式说明">On Windows or macOS sign in with ChatGPT using the default OpenAI provider&#10;Finish active work and enable Ollama at login&#10;Run the command and reopen Codex&#10;Read the guide first if using a custom endpoint or a pinned catalog or an API key</p>
+        <code>npm run hybrid:enable</code>
+        <a href="https://github.com/widmonstertony/OllamaForge/blob/main/HYBRID.md" data-zh="混合模式说明">Hybrid guide</a>
+      </details>
+      <details>
+        <summary data-zh="本机网关能看到的内容">What the local gateway can see</summary>
+        <p data-zh="两种模式都经过本机网关&#10;网关能看到请求和登录标头&#10;只在可信的电脑上启用&#10;本地推理请求会移除云端凭据&#10;Codex 的账号功能和工具仍可能联网&#10;本页示例不会连接你的模型或收件箱">Both routes use the local gateway which sees requests and login headers&#10;Use it only on a trusted machine&#10;Local inference requests omit cloud credentials&#10;Codex tools and account features may still go online&#10;This demo never contacts your models or inbox</p>
+      </details>
+      <details>
+        <summary data-zh="关闭 Codex 混合模式">Turn off hybrid mode</summary>
+        <p data-zh="先选云端模型作为默认值再退出 Codex&#10;回到原来的仓库和配置环境运行下方命令&#10;已有会话和模型会保留">Select a cloud model as default and quit Codex&#10;Run this command in the same checkout with the original configuration&#10;Your chats and models stay in place</p>
+        <code>npm run hybrid:disable</code>
+      </details>
+    </section>
+  </main>
+  <footer>
+    <a href="https://tonytan.me/projects/ollamaforge" data-zh="返回项目介绍">Project overview</a>
+    <a href="https://github.com/widmonstertony/OllamaForge/blob/main/LICENSE" data-zh="MIT 许可证">MIT license</a>
+  </footer>
+</body>
+</html>
