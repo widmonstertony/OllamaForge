@@ -1,3 +1,4 @@
+import {VoiceRelay,voiceRoute} from './voice-relay.mjs';
 import {archive,backend} from './archive.mjs';
 import html from './chat.html';
 import {question, errors, MODEL, MAX_BYTES, cloudModels} from './protocol.mjs';
@@ -57,16 +58,17 @@ export default {
     const url = new URL(request.url);
     const route = request.method + ' ' + url.pathname;
     if (url.search || url.protocol !== 'https:') return fail(400);
+    if (url.pathname === '/v1/live' || url.pathname === '/voice-connector') return voiceRoute(request,env,authenticated);
     if (route === 'GET /') {
       const nonce = crypto.randomUUID();
       return new Response(html.replaceAll('__NONCE__',nonce), {headers:{...headers,
         'Content-Type':'text/html; charset=utf-8',
-        'Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
+        'Content-Security-Policy':"default-src 'none'; connect-src 'self' wss://"+url.host+"; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
     }
     const bridge = route === 'GET /connector';
     if (!bridge && !['GET /status','GET /v1/models','POST /v1/archive','POST /v1/chat/completions'].includes(route)) return fail(404);
     if (!await authenticated(request,bridge ? env.BRIDGE_HASH : env.CLIENT_HASH)) return fail(401);
-    if (route === 'GET /v1/models') return reply({object:'list',archive:backend(env),data:[
+    if (route === 'GET /v1/models') return reply({object:'list',live:env.LIVE==='on',archive:backend(env),data:[
        {id:MODEL,object:'model',owned_by:'local'},
        ...(cloudEnabled(env)?cloudModels.map(id=>({id,object:'model',owned_by:'cloudflare'})):[])
      ]});
@@ -118,9 +120,10 @@ export default {
 
 // One private connector. No chat history in storage, logs or a background queue.
 export class Relay {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx) { this.ctx = ctx; this.voice = new VoiceRelay(ctx); }
   async fetch(request) {
     const path = new URL(request.url).pathname;
+    if (path === '/v1/live' || path === '/voice-connector') return this.voice.fetch(request);
     if (path === '/connector') {
       const [client, server] = Object.values(new WebSocketPair());
       for (const old of this.ctx.getWebSockets()) old.close(1000, 'reconnected');
@@ -147,6 +150,7 @@ export class Relay {
     });
   }
   webSocketMessage(socket, data) {
+    if (socket.deserializeAttachment?.()?.role) return this.voice.message(socket,data);
     const p = this.pending;
     if (!p || p.socket !== socket || typeof data !== 'string') return;
     let result;
@@ -159,6 +163,7 @@ export class Relay {
         finish_reason:result.limited ? 'length' : 'stop'}]}));
   }
   webSocketClose(socket) {
+    if (socket.deserializeAttachment?.()?.role) return this.voice.close(socket);
     if (this.pending?.socket === socket) this.pending.finish(fail(503));
   }
   webSocketError(socket) { this.webSocketClose(socket); }

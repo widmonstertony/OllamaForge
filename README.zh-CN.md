@@ -17,7 +17,9 @@
 | 本机 | Durable Object 通过 Mac 主动建立的连接转发到 Ollama 或 OllamaForge | Mac 保持唤醒并运行本地模型 |
 | Workers AI | 通过 AI 绑定调用千问或 GPT OSS | 部署时加上 `--workers-ai` 并在网页选中云端模型 |
 
-切换模型会清空网页对话　本机失败不会自动转到云端　两条路径都经过能读取正文的 Cloudflare　可选 D1 或 R2 手动加密备份　默认关闭　网页没有 OpenClaw 邮箱和桌面权限
+[接入 GPT Live 和 Gemini Live](src/cloudflare/README.md#实时语音)　网页里可切换语音模型　两种语音都经 Mac 连接所选云端服务　可选绑定一盏 Apple 家庭灯　每次操作都要单独确认
+
+切换文字模型会清空网页对话　本机失败不会自动转到云端　两条路径都经过能读取正文的 Cloudflare　可选 D1 或 R2 手动加密备份　默认关闭　网页没有 OpenClaw 邮箱和桌面权限
 
 开源示例含独立[网页](src/cloudflare/chat.html)和[验收测试](tests/test-cloudflare.mjs)　线上案例另有私人界面和公开插件目录　聊天需要机主的访问码
 

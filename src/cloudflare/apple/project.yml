@@ -1,0 +1,19 @@
+name: JarvisLamp
+targets:
+  JarvisLamp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Source]
+    settings:
+      base:
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.JarvisLamp
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Lamp.entitlements
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSHomeKitUsageDescription: JARVIS 需要访问家庭才能读取和调节指定的一盏灯
+        ENABLE_APP_SANDBOX: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

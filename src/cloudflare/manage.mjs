@@ -49,6 +49,7 @@ if(action==='init'){
     const wrangler=resolve(src,'.tools/node_modules/.bin/wrangler');
     const output=withConfig(src,dir,config=>run(wrangler,['deploy','--config',config,'--var','CLIENT_HASH:'+digest(token),
       '--var','BRIDGE_HASH:'+digest(secret),
+      '--var','LIVE:'+(process.argv.includes('--live')?'on':'off'),
       '--var','CLOUD_CHAT:'+(process.argv.includes('--workers-ai')?'on':'off'),...(action==='build'?['--dry-run']:[])],
       {cwd:src,stdio:['inherit','pipe','inherit'],encoding:'utf8',env:{...process.env,NO_COLOR:'1',WRANGLER_SEND_METRICS:'false',WRANGLER_HIDE_BANNER:'true'}}));
     process.stdout.write(output);

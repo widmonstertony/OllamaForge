@@ -2,9 +2,9 @@
 
 [中文](#中文) · [Interactive setup](https://widmonstertony.github.io/OllamaForge/?lang=en#cloudflare) · [Live interface](https://tonytan.me/jarvis) · [Web client](chat.html) · [Worker](worker.mjs) · [Mac connector](connector.mjs) · [Tests](../../tests/test-cloudflare.mjs)
 
-Try this when you want a phone browser to reach a model at home without opening a port on your router. You deploy a personal text chat with its own access code. The live example has a private design and a public plugin catalog. This MIT starter uses a separate client and fresh credentials.
+Try this when you want a phone browser to reach a model at home without opening a port on your router. You deploy a personal chat with optional [live voice](#live-voice) with its own access code. The live example has a private design and a public plugin catalog. This MIT starter uses a separate client and fresh credentials.
 
-## Choose the route
+## Choose the text route
 
 ```mermaid
 flowchart TD
@@ -16,6 +16,10 @@ flowchart TD
     Auth -->|Opt in| A[Workers AI]
     A --> Q[Qwen]
     A --> G[GPT OSS]
+    Auth -->|Live| V[Voice relay]
+    V <-->|WSS| H[Mac voice adapter]
+    H --> P[GPT Live or Gemini Live]
+    H -->|Owner approval| B[One HomeKit light]
 ```
 
 The menu starts on your Mac. A sleeping Mac cannot answer. You can optionally enable a second route to Workers AI. Switching models clears the thread and its draft. A failed local request never switches providers.
@@ -176,6 +180,8 @@ Removing `--archive` on the next deploy disables access without wiping stored re
 
 线上案例的插件目录可以公开浏览　聊天需要机主的访问码　这里提供独立的 MIT 示例　你用自己的账户和设备部署后会得到自己的入口
 
+[接入实时语音和家庭灯控](#实时语音)
+
 ### 请求经过哪里
 
 ```mermaid
@@ -188,6 +194,10 @@ flowchart TD
     Auth -->|Opt in| A[Workers AI]
     A --> Q[Qwen]
     A --> G[GPT OSS]
+    Auth -->|Live| V[Voice relay]
+    V <-->|WSS| H[Mac voice adapter]
+    H --> P[GPT Live or Gemini Live]
+    H -->|Owner approval| B[One HomeKit light]
 ```
 
 默认选择本机　如果希望 Mac 休眠时还能聊天　部署时打开云端选项　需要时手动切换　切换会清空当前对话和草稿　本机请求失败不会自动将内容送去云端推理
@@ -354,3 +364,86 @@ npm run cloudflare -- deploy --workers-ai --archive
 这保护的是存储副本　网页代码和实时推理路径仍需信任　恢复后下一次提问会带上最近对话　[数据库本身的加密](https://developers.cloudflare.com/d1/reference/data-security/) 和 [对象存储本身的加密](https://developers.cloudflare.com/r2/reference/data-security/) 由服务商管理
 
 重新发布时去掉 `--archive` 只会关闭入口　既有副本不会自动删除　更换后端也不会迁移　需要清理时先在每个模型下删除备份再关闭功能　另行检查服务商的备份保留政策
+
+## Live voice
+
+[中文语音设置](#实时语音)
+
+After the text connector works, install OpenClaw on the same Mac. Check that it includes the OpenAI and Google realtime voice providers. This integration was tested with OpenClaw 2026.11.6 and Node 24. Adapter exports can change between releases.
+
+| Web button | Model on the Mac | Local prerequisite |
+| --- | --- | --- |
+| GPT Live | `gpt-live-1-codex` | OpenClaw main agent with an eligible ChatGPT OAuth login |
+| Gemini Live | `gemini-live-1` | An eligible Google key in `~/.openclaw/.env` as `GEMINI_API_KEY` |
+
+Run from the repository root. Keep any existing `--workers-ai` or `--archive` flags on both build and deploy. Voice is off unless you add `--live` on each deployment.
+
+```sh
+npm run test:cloudflare
+npm run cloudflare -- build --live
+npm run cloudflare -- deploy --live
+node src/cloudflare/voice-install.mjs
+```
+
+Sign in on the HTTPS page and choose **实时语音** then select a provider and press **开始通话**. Allow the microphone. Try asking the model to count to ten and interrupt it. Selecting the other provider ends the first call and opens a fresh one. **结束通话** stops capture. Each call lasts up to ten minutes. A reverse proxy must allow the microphone on the document, the same origin WSS connection and both POST and WebSocket upgrade on `/v1/live`. Connect the Mac directly to the Worker.
+
+The Worker exchanges the access code for a single use ticket valid for 15 seconds. A separate Durable Object instance connects one browser to an outbound Mac socket. The Mac sends the audio to the chosen provider. Cloudflare and any TLS terminating proxy can read the traffic. The text archive excludes voice and transcripts. Check provider data policies and charges before calling. Anyone with web access can consume voice quota. No automatic provider fallback or general OpenClaw tool execution is available.
+
+### One optional Apple Home light
+
+Use a dimmable light and an unlocked Mac with access to Apple Home. This example uses Mac Catalyst and requires Xcode, XcodeGen, Apple development signing and a unique App ID with HomeKit enabled. Set `DEVELOPMENT_TEAM` and `LAMP_BUNDLE_ID` in your local shell.
+
+1. Copy `src/cloudflare/apple/Binding.swift.example` to `src/cloudflare/apple/Source/Binding.swift`. Enter the home, room and light names locally. Keep the service blank initially.
+2. Run the following commands from the repository root. Allow Home access in the system prompt. Inspect the local result for a matching service ID. Do not post that result.
+
+```sh
+bash src/cloudflare/apple/build.sh
+app="$PWD/src/cloudflare/runtime/JarvisLamp.app"
+result="$(mktemp)"
+open -n -W --stdout "$result" "$app" --args identify
+cat "$result"
+```
+
+3. Set the one intended service ID in the ignored binding file and rebuild. Verify the light with a read before installing the optional binding.
+
+```sh
+bash src/cloudflare/apple/build.sh
+open -n -W --stdout "$result" "$app" --args read
+cat "$result"
+node src/cloudflare/voice-install.mjs --lamp "$app"
+```
+
+4. Find the separate `lamp-access.txt` beside `access.txt`. Transfer it privately. Ask for the brightness and review the action on screen. Paste the lamp key only in the lamp field and choose **确认本次**. Use **取消** for any unexpected proposal. Each approval signs the call ID, nonce and exact action. It expires after 45 seconds. The page clears the key on hangup. Check **家庭已回读** for the verified state. A failed readback can mean a write already happened. Check Apple Home before retrying.
+
+Run the installer without `--lamp` to remove the light binding from the running agent. Run `node src/cloudflare/voice-install.mjs stop` to unload the voice agent for this login. For permanent removal also move `~/Library/LaunchAgents/com.ollamaforge.example-live.plist` out of LaunchAgents and deploy without `--live`. A 503 indicates an offline connector. A 409 indicates an active call. Check `voice-status.json` in the local configuration directory. Keep the Mac awake and rerun the installer after moving OpenClaw or Node.
+
+## 实时语音
+
+先按前文装好文字连接器　在同一台 Mac 安装带有两种实时语音适配器的 OpenClaw
+
+GPT Live 使用主助手已有的 ChatGPT 授权　模型为 `gpt-live-1-codex`
+
+Gemini Live 使用 `gemini-live-1`　将有权限的 Google 密钥保存在本机 `~/.openclaw/.env` 的 `GEMINI_API_KEY` 中
+
+在仓库根目录运行下面的命令　原来启用了云端文字或备份就保留对应参数　每次发布都要保留 `--live`
+
+```sh
+npm run test:cloudflare
+npm run cloudflare -- build --live
+npm run cloudflare -- deploy --live
+node src/cloudflare/voice-install.mjs
+```
+
+登录网页后点 **实时语音**　选择模型后点 **开始通话**　允许麦克风　可以让它从一数到十再中途打断　切换模型会结束原通话并开始新通话　每次最长十分钟　点 **结束通话** 停止收音
+
+两种语音都需要 Mac 在线　声音经过 Cloudflare 和 Mac 发给所选服务商　中转服务可以读取内容　语音和字幕不进入文字备份　语音服务另计额度　不会自动切换服务商
+
+### 只绑定一盏灯
+
+在已解锁并能使用 Apple 家庭的 Mac 上准备 Xcode 和 XcodeGen　使用支持 HomeKit 的开发签名　在本机设置 `DEVELOPMENT_TEAM` 和 `LAMP_BUNDLE_ID`
+
+按照上方 [灯具编译步骤](#one-optional-apple-home-light) 复制本地绑定文件　填入家庭和房间及灯名　先用 identify 查出目标灯的服务编号　只绑定一个编号后重新编译　用 read 回读成功后再带上 `--lamp` 安装
+
+从访问码所在目录单独取出 `lamp-access.txt`　只粘贴到网页灯控框　先问灯的亮度　核对请求后点 **确认本次**　每次授权只对应当前通话的一次操作　四十五秒失效　挂断后清空密钥　以 **家庭已回读** 为准　回读失败时请先查看家庭应用再决定是否重试
+
+网页显示服务离线时检查配置目录的 `voice-status.json`　更换 Node 或 OpenClaw 安装位置后需要重新执行安装命令　去掉 `--lamp` 重装可关闭灯控　去掉 `--live` 重新发布可关闭语音入口

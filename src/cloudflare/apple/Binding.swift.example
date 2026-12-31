@@ -1,0 +1,7 @@
+// Copy to Source/Binding.swift locally. Do not commit the copy or the built app.
+enum Binding {
+    static let home = "Example Home"
+    static let room = "Living Room"
+    static let lamp = "Table Lamp"
+    static let service = ""  // Run identify, then bind exactly one matching service.
+}

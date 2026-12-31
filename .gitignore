@@ -229,3 +229,16 @@ docs/*
 !src/cloudflare/package.json
 !src/cloudflare/package-lock.json
 !tests/test-cloudflare.mjs
+
+# Public voice adapter and blank HomeKit template only
+!src/cloudflare/voice-relay.mjs
+!src/cloudflare/voice-host.mjs
+!src/cloudflare/voice-install.mjs
+!src/cloudflare/voice-lamp.mjs
+!src/cloudflare/apple/
+!src/cloudflare/apple/Lamp.entitlements
+!src/cloudflare/apple/project.yml
+!src/cloudflare/apple/Binding.swift.example
+!src/cloudflare/apple/build.sh
+!src/cloudflare/apple/Source/
+!src/cloudflare/apple/Source/App.swift
