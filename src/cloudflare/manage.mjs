@@ -1,4 +1,5 @@
-// The only Cloudflare settings uploaded are the Worker and two random-key digests.
+import {withConfig} from './archive-config.mjs';
+import {MODEL, cloudModels} from './protocol.mjs';
 import {createHash, randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {homedir} from 'node:os';
@@ -46,9 +47,10 @@ if(action==='init'){
   }
   if(action==='deploy'||action==='build'){
     const wrangler=resolve(src,'.tools/node_modules/.bin/wrangler');
-    const output=run(wrangler,['deploy','--config','wrangler.jsonc','--var','CLIENT_HASH:'+digest(token),
-      '--var','BRIDGE_HASH:'+digest(secret),...(action==='build'?['--dry-run']:[])],
-      {cwd:src,stdio:['inherit','pipe','inherit'],encoding:'utf8',env:{...process.env,NO_COLOR:'1',WRANGLER_SEND_METRICS:'false',WRANGLER_HIDE_BANNER:'true'}});
+    const output=withConfig(src,dir,config=>run(wrangler,['deploy','--config',config,'--var','CLIENT_HASH:'+digest(token),
+      '--var','BRIDGE_HASH:'+digest(secret),
+      '--var','CLOUD_CHAT:'+(process.argv.includes('--workers-ai')?'on':'off'),...(action==='build'?['--dry-run']:[])],
+      {cwd:src,stdio:['inherit','pipe','inherit'],encoding:'utf8',env:{...process.env,NO_COLOR:'1',WRANGLER_SEND_METRICS:'false',WRANGLER_HIDE_BANNER:'true'}}));
     process.stdout.write(output);
     if(action==='deploy'){
       if(!output.split(/\r?\n/).some(line=>line.trim()==='https://'+host))
@@ -77,14 +79,21 @@ if(action==='init'){
       catch(err){if(i===5)throw err;await new Promise(done=>setTimeout(done,1000))}
     }
   }else if(action==='smoke'){
-    const res=await fetch('https://'+host+'/v1/chat/completions',{
-      method:'POST',redirect:'error',signal:AbortSignal.timeout(340000),
-      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-OllamaForge-Wait':'1'},
-      body:JSON.stringify({messages:[{role:'user',content:'Reply with only this text: relay-ready'}],max_tokens:64})
-    });
-    const answer=await res.json();
-    if(!res.ok||answer.choices?.[0]?.message?.content?.trim()!=='relay-ready')throw Error('Model smoke test failed');
-    console.log('PASS relay-ready');
+    const hosted=process.argv.includes('--workers-ai');
+    const models=hosted ? cloudModels : [MODEL];
+    for(const model of models){
+      const start=Date.now();
+      const res=await fetch('https://'+host+'/v1/chat/completions',{
+        method:'POST',redirect:'error',signal:AbortSignal.timeout(340000),
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-OllamaForge-Wait':'1'},
+        body:JSON.stringify({model,messages:[{role:'user',content:'Reply with only this text: relay-ready'}],max_tokens:hosted?256:64})
+      });
+      const answer=await res.json();
+      if(!res.ok||answer.error||answer.model!==model||answer.choices?.[0]?.message?.content?.trim()!=='relay-ready'){
+        throw Error(model+' smoke failed HTTP '+res.status+' '+(answer.error?.message||'Unexpected model or text'));
+      }
+      console.log('PASS relay-ready',model,Date.now()-start,'ms');
+    }
   }else if(action==='check'){
     const url='https://'+host;
     const auth={Authorization:'Bearer '+token,'Content-Type':'application/json'};

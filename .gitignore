@@ -220,6 +220,8 @@ docs/*
 !src/cloudflare/README.md
 !src/cloudflare/wrangler.jsonc
 !src/cloudflare/worker.mjs
+!src/cloudflare/archive.mjs
+!src/cloudflare/archive-config.mjs
 !src/cloudflare/chat.html
 !src/cloudflare/protocol.mjs
 !src/cloudflare/connector.mjs

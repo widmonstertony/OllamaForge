@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light dark">
   <title>OllamaForge Personal assistant guide</title>
   <meta name="description" content="Try a private JARVIS briefing with sample data and set up OpenClaw for QQ and WeChat on your computer">
-  <link rel="stylesheet" href="style.css?v=guide2">
-  <script src="site.js?v=guide2" defer></script>
+  <link rel="stylesheet" href="style.css?v=guide4">
+  <script src="site.js?v=guide4" defer></script>
 </head>
 <body id="top">
   <header>
@@ -30,7 +30,7 @@
         <p data-zh="用本机模型整理未读消息和邮件&#10;在 QQ 和微信里继续问">Start the day with a private morning brief&#10;Keep chatting in QQ or WeChat using a model on your computer</p>
         <div class="actions">
           <a class="cta" href="#setup" data-zh="开始安装">Get started</a>
-          <a href="#scope" data-zh="了解接入方式">How it works</a>
+          <a href="#cloudflare" data-zh="网页和云端">Web chat</a>
         </div>
       </div>
 
@@ -74,6 +74,55 @@
         <h2 data-zh="也能用来写代码">Use the same model for code</h2>
         <p data-zh="DeepSeek Harness 可以连接本机模型&#10;Codex 可以选用本地或云端模型&#10;使用助理无需安装 Codex">Connect DeepSeek Harness to your local model or switch models in Codex&#10;The assistant works without Codex</p>
       </article>
+    </section>
+
+    <section id="cloudflare">
+      <small data-zh="网页聊天　可选组件">Optional web chat</small>
+      <h2 data-zh="手机提问 由谁回答">Choose where replies come from</h2>
+      <p data-zh="切换查看架构和安装步骤　这里不会发起推理">Explore both routes without sending a request</p>
+      <div class="path-picker" role="group" aria-label="Cloudflare">
+        <button id="edgeLocal" aria-pressed="true" data-zh="本地推理">Local Mac</button>
+        <button id="edgeCloud" aria-pressed="false" data-zh="加上 Workers AI">Add Workers AI</button>
+      </div>
+      <div class="route-card" aria-live="polite">
+        <ol id="pathPreview"></ol>
+        <p id="pathInfo"></p>
+      </div>
+      <details class="privacy">
+        <summary data-zh="聊天经过哪里　谁能看到内容">Who can read the messages</summary>
+        <p data-zh="网页与 Cloudflare 之间使用加密连接　Worker 可以读取提问和回答　同一对话的近期消息也会随请求发送">The connection to Cloudflare is encrypted　The Worker can read prompts and replies including recent turns</p>
+        <p data-zh="只选本机时由 Mac 推理　选云端时 Workers AI 会收到文字　默认不保存对话　可选 D1 或 R2 手动加密备份">Local inference runs on your Mac　Hosted inference sends text to Workers AI　Encrypted backups to D1 or R2 are optional and off by default</p>
+        <p data-zh="如需中转服务也看不到正文　请通过私网直连自己的 Mac 并使用本地模型">For conversations that must stay hidden from intermediaries connect directly to your Mac over a private network and use local inference</p>
+      </details>
+      <div class="flow-guide">
+        <div>
+          <h3 data-zh="搭建自己的入口">Deploy your own</h3>
+          <p data-zh="需要一台装好 Ollama 的 Mac 和自己的 Cloudflare 账户&#10;准备好 Git 和 npm 以及 Node 24&#10;以下信息只在当前网页生成命令">Use your own Mac with Ollama and a Cloudflare account&#10;Install Git and npm with Node 24&#10;The fields below stay in this tab</p>
+          <label for="namespace" data-zh="账户子域名前缀">Account subdomain prefix</label>
+          <input id="namespace" placeholder="myteam" autocomplete="off" maxlength="63" spellcheck="false">
+          <label for="tag" data-zh="本地模型名称">Local model tag</label>
+          <input id="tag" placeholder="qwen3:8b" autocomplete="off" maxlength="128" spellcheck="false">
+          <p class="hint" data-zh="在 Workers 和 Pages 查看子域名　只填第一个点前的部分&#10;不要填令牌或访问码">Use the first part of the Workers subdomain&#10;Never enter a password or token</p>
+        </div>
+        <div class="terminal">
+          <div class="bar">
+            <strong id="stepTitle"></strong>
+            <button id="copyStep" data-zh="复制命令">Copy commands</button>
+          </div>
+          <pre><code id="stepCode"></code></pre>
+          <p id="stepHelp" aria-live="polite"></p>
+          <div class="bar controls">
+            <button id="previous" data-zh="上一步">Back</button>
+            <span id="stepNumber"></span>
+            <button id="next" data-zh="下一步">Next</button>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <a class="cta" id="cloudDocs" href="https://github.com/widmonstertony/OllamaForge/tree/main/src/cloudflare" data-zh="完整教程和排错">Guide and troubleshooting</a>
+        <a href="https://tonytan.me/jarvis" data-zh="查看实机案例">Live example</a>
+      </div>
+      <p class="hint" data-zh="公开案例可以浏览插件和作品　私人聊天需要机主的访问码&#10;网页聊天与 OpenClaw 晨报独立　不会获得邮件或电脑控制权限">Explore the public catalog on the live site　Chat requires the owner access code&#10;Web chat stays separate from OpenClaw and has no mailbox or desktop access</p>
     </section>
 
     <section id="setup">

@@ -1,5 +1,10 @@
 // Shared allowlist. Never forward a caller's URL, tool definitions or headers.
 export const MODEL = 'ollamaforge-local';
+export const cloudModels = [
+  '@cf/qwen/qwen3.8-27b',
+  '@cf/openai/gpt-oss-20b',
+  '@cf/openai/gpt-oss-120b'
+];
 export const MAX_BYTES = 32768;
 export const errors = {
   400: '请发送简短的文字对话',

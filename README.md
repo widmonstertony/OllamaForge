@@ -6,11 +6,20 @@
 
 **OllamaForge connects a personal assistant to models on your computer.** I use JARVIS on my phone to catch up on messages and decide what needs a reply. When I need to code, DeepSeek Harness and Codex can use the same machine.
 
-### Chat with your Mac through Cloudflare
+### Chat from your phone with a local or hosted model
 
-[See a live personal deployment](https://tonytan.me/jarvis) · [Deploy your own copy](src/cloudflare/README.md) · [Browse the code](src/cloudflare)
+[See the live interface](https://tonytan.me/jarvis) · [Generate setup commands](https://widmonstertony.github.io/OllamaForge/?lang=en#cloudflare) · [Deployment and privacy guide](src/cloudflare/README.md) · [Source](src/cloudflare)
 
-A phone browser sends text through a Worker to an outbound WebSocket on the Mac. The model stays local. The example includes a minimal web client, a Worker, a macOS connector and a smoke test. The public demo shows the interface and plugin catalog. Model access requires the owner's code. Use your own Cloudflare account and Mac to try it.
+Open the page on your phone and unlock the model menu with your own access code. The Mac is selected by default. For example you can ask a local model to rewrite a paragraph or start a separate chat with Workers AI while the Mac sleeps.
+
+| Choice | Path after the Worker verifies access | What it needs |
+| --- | --- | --- |
+| Local Mac | Durable Object and an outbound WebSocket to Ollama or OllamaForge | An awake Mac with a local model |
+| Workers AI | Direct AI binding to Qwen or GPT OSS | Deploy with `--workers-ai` and select a hosted model |
+
+Switching models clears the page conversation. A local failure never forwards a question to hosted inference. Cloudflare can read relayed text on either route. Manual encrypted backups to D1 or R2 are off by default. The chat has no access to OpenClaw tools or inboxes.
+
+The MIT starter includes a standalone [web client](src/cloudflare/chat.html) and [tests](tests/test-cloudflare.mjs). The live site shows a custom interface and plugin catalog. Its private chat needs the owner's code.
 
 ### Start with your assistant
 

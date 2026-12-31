@@ -73,3 +73,75 @@ test('single flight, stale reply rejection, disconnection and recovery',async()=
   relay.webSocketMessage(socket,JSON.stringify({id:payload.id,status:429}));
   assert.equal((await recovered).status,429);
 });
+
+const cloudId='@cf/openai/gpt-oss-20b';
+test('cloud is opt in and the model list requires authorization',async()=>{
+  const ai={...env,AI:{run:async()=>assert.fail('unexpected cloud turn')}};
+  assert.equal((await worker.fetch(req('/v1/models'),ai)).status,401);
+  const res=await worker.fetch(req('/v1/models',token),ai);
+  assert.deepEqual((await res.json()).data.map(x=>x.id),['ollamaforge-local']);
+  assert.equal((await worker.fetch(req('/v1/chat/completions',token,{...input,model:cloudId}),ai)).status,400);
+});
+test('only selected cloud models run without the Mac and never return reasoning',async()=>{
+  let calls=0;
+  const ai={...env,CLOUD_CHAT:'on',AI:{run:async(id,body)=>{
+    calls++;
+    assert.equal(id,cloudId);
+    assert.deepEqual(body.messages,input.messages);
+    assert.equal(body.stream,false);
+    return {choices:[{message:{reasoning_content:'hidden',content:'ok'}}]};
+  }}};
+  const post=extra=>worker.fetch(req('/v1/chat/completions',token,{...input,model:cloudId,...extra}),ai);
+  for(const extra of [{model:'@cf/other/model'},{tools:[]},{system:'x'},{messages:[{role:'system',content:'secret'}]}])
+    assert.equal((await post(extra)).status,400);
+  const result=await (await post({})).json();
+  assert.equal(result.model,cloudId);
+  assert.deepEqual(result.choices[0].message,{role:'assistant',content:'ok'});
+  assert.equal(calls,1);
+  ai.AI.run=async()=>{throw Error('429 confidential upstream details')};
+  const failure=await post({});
+  assert.equal(failure.status,429);
+  assert.doesNotMatch(await failure.text(),/confidential/);
+});
+test('offline local relay does not trigger cloud inference',async()=>{
+  let calls=0;
+  const ai={...env,CLOUD_CHAT:'on',AI:{run:async()=>{calls++}},
+    RELAY:{idFromName:()=>0,get:()=>({fetch:async()=>new Response(null,{status:503})})}};
+  const result=await worker.fetch(req('/v1/chat/completions',token,input),ai);
+  assert.equal(result.status,503);
+  assert.equal(calls,0);
+});
+
+test('backups require a separate binding and a valid client credential',async()=>{
+  const act={model:'ollamaforge-local',action:'read'};
+  const call=(extra,auth=token,body=act)=>worker.fetch(req('/v1/archive',auth,body),{...env,...extra});
+  assert.equal((await call({})).status,404);
+  assert.equal((await call({CHAT_DB:{},CHAT_BUCKET:{}})).status,404);
+  assert.equal((await call({CHAT_DB:{}},'different')).status,401);
+  for(const more of [{action:'save',box:'plaintext'},{model:cloudId},{model:'other'},{key:token},{sql:'bad'},{action:'remove'}]){
+    assert.equal((await call({CHAT_DB:{}},token,{...act,...more})).status,400);
+  }
+  const bad=await call({CHAT_BUCKET:{get(){throw Error('sensitive')}}});
+  assert.equal(bad.status,503);
+  assert.doesNotMatch(await bad.text(),/sensitive/);
+});
+test('browser snapshot crypto isolates models and rejects a wrong key or modified data',async()=>{
+  const html=readFileSync(new URL('../src/cloudflare/chat.html',import.meta.url),'utf8');
+  const cipher=new Function(html.slice(html.indexOf('const encodeBytes='),html.indexOf('for(const button of archiveDialog'))+';return archiveCipher')();
+  const raw=randomBytes(32).toString('hex');
+  const model='ollamaforge-local';
+  const items=[...input.messages,{role:'assistant',content:'sample answer'}];
+  const box=await cipher(raw,model,items);
+  assert.notEqual(box,await cipher(raw,model,items));
+  assert.deepEqual(await cipher(raw,model,null,box),items);
+  await assert.rejects(cipher(raw,cloudId,null,box));
+  await assert.rejects(cipher(randomBytes(32).toString('hex'),model,null,box));
+  await assert.rejects(cipher(raw,model,null,box.slice(0,22)+(box[22]==='A'?'B':'A')+box.slice(23)));
+  const objects=new Map();
+  const storage={...env,CHAT_BUCKET:{put:(k,v)=>objects.set(k,v),get:k=>objects.has(k)?{text:()=>objects.get(k)}:null,delete:k=>objects.delete(k)}};
+  const call=(action,extra)=>worker.fetch(req('/v1/archive',token,{model,action,...extra}),storage);
+  assert.equal((await call('save',{box})).status,200);
+  assert.deepEqual(await (await call('read')).json(),{box});
+  assert.equal((await call('delete')).status,200);
+  assert.equal((await call('read')).status,404);
+});
