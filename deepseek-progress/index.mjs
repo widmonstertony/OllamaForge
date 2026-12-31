@@ -1,5 +1,14 @@
-export const name = 'ollamaforge-harness-progress';
+import { createInbox, inboxPath } from './wechat-inbox.mjs';
 
-// The Web client consumes the existing session event feed. This host entry
-// declares the client bundle without adding an API or changing agent prompts.
-export function apply() {}
+export const name = 'ollamaforge-harness-progress';
+export const inject = ['webServer'];
+
+export function apply(ctx) {
+  ctx.effect(() => {
+    const inbox = createInbox({ enabled: process.env.OLLAMAFORGE_WECHAT_INBOX === '1' });
+    const unregister = ctx.webServer.register({
+      kind: 'exact', path: inboxPath, auth: 'required', handler: inbox.handler,
+    });
+    return () => { inbox.close(); unregister(); };
+  });
+}

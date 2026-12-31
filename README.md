@@ -2,6 +2,12 @@
 
 [简体中文](README.zh-CN.md) | **English**
 
+[Interactive guide](https://widmonstertony.github.io/OllamaForge/) · [Hybrid mode](HYBRID.md) · [MIT license](LICENSE)
+
+Choose cloud or local models from one Codex desktop picker. Connect OpenClaw and DeepSeek Harness to a local inference service.
+
+![OllamaForge · Codex → Gateway → Cloud / Local](docs/route.svg)
+
 **Optional unified picker on Windows and macOS:** [Enable the live desktop gateway](HYBRID.md)
 with `npm run hybrid:enable` after local setup. Silent login startup, cloud discovery and lazy local inference.
 
@@ -418,6 +424,14 @@ For a new Windows installation of Qwen3.8 Flash Next IQ3_S 128K, run `npm run de
 
 Both commands pin Harness and the desktop and Chrome plugins to **0.4.0-rc.1**. The installer stages and verifies the packages before checking for active Web tasks. If busy, retry after the task finishes. Failed profile validation rolls back the packages and configuration. Conversations, attachments, workspace selection and language preferences stay local to `.runtime/deepseek-harness`. A fresh clone does not transfer another computer's history or credentials.
 
+If you already configured multiple local models, use
+`npm run launch:deepseek -- --default-model <configured-model-id>` to set the
+default for new Web and headless sessions. The launcher remembers the selection
+without changing provider IDs or endpoint URLs. Existing conversations keep
+their own selection until you change it in the conversation. Supplying a new
+connection resets the default to its primary model unless you supply
+`--default-model` as well.
+
 For Strata IQ3_S 128K, the default Harness sends a small initial tool catalog. The model uses `load_tools` to enable the `desktop` or `chrome` group, or individual tools, for subsequent steps. GitHub uses the existing shell and authenticated `gh` CLI. Session titles use the first message so the single GPU can serve the conversation immediately. An explicitly selected tool profile takes precedence.
 
 With the GPU idle, run `npm run test:deepseek-latency` for a live two-turn memory check in an isolated session. It reports engine time and tokens read and reused per turn. CLI wall time also includes starting the Harness process.
@@ -549,6 +563,36 @@ and a text response. After native file edits, other files may still be edited.
 Review uncertain effects manually. `npm run stop:deepseek` pauses recovery
 until an explicit launch, which discards old continuation receipts.
 
+For long Qwen 3.8 27B coding sessions, `deepseek-working-context.mjs` can be
+registered for an explicit session ID with a private compaction service.
+It checks for large tool histories at step boundaries. It keeps user input,
+prior checkpoints, recent work and the latest native edit in the active prompt.
+Older tool spans are represented by invocation counts. Their original events
+remain in the session log. This trades one cache rebuild for a smaller prompt
+on subsequent steps. The model's 131,072-token input and output budget stays
+unchanged. Run `node test-deepseek-working-context.mjs` to check the selection
+rules and, with Harness installed, a synthetic native session.
+
+The local Web profile can load `deepseek-mlx-watchdog.mjs` through a Cordis
+plugin. Call `install(sdkModuleURL, record)` with the absolute file URL of the
+installed pi-ai adapter and register the returned cleanup on disposal.
+Only the local 27B chat endpoint on port 3091 receives progress credit.
+Increasing prefill or decode counters reset the pending SDK idle timer.
+Repeated comments, empty heartbeats and unrelated traffic do not. The
+integration leaves the normal wire timeout and model output intact.
+It checks the adapter call sites in memory and declines installation on an
+unrecognized SDK. Run `node test-deepseek-mlx-watchdog.mjs` with Harness
+installed to exercise its actual timeout logic with synthetic streams.
+
+The optional `harness_qwen_decode.py` helper runs in the dedicated MLX worker.
+Calling `install()` before server startup groups the six query heads sharing
+each key matrix for single-token decoding at 8K and above. It checks the MLX
+versions, tensor shapes, mask and 4-bit cache format first. Set
+`OLLAMAFORGE_QWEN_GROUPED_DECODE=0` for the worker to use stock operations
+at its next start. Run `python test-harness-qwen-decode.py` in the MLX
+environment for synthetic kernel comparisons. End-to-end rates also depend
+on the prompt, model weights, other layers and concurrent work.
+
 `deepseek-recovery.mjs` provides a conservative recovery helper: it snapshots a
 valid session log, keeps source files, verifies copied files with SHA-256 and
 refuses conflicting destination files before writing. `working_directory` changes
@@ -643,6 +687,57 @@ and element handles in the model-visible result, fixing the upstream text-only
 projection. Both profiles require the native adapter and Chrome provider before
 starting, so missing drivers cannot silently become a partial success.
 
+### Optional paired WeChat client on macOS
+
+The `local-controls` profile supports an existing paired desktop client in
+both Web and headless sessions. To opt in on one Mac, create
+`.runtime/deepseek-harness/wechat-mcp.json` with the absolute paths to the
+Python interpreter and trusted client script. Keep credentials and device
+selection in the paired client.
+
+```json
+{
+  "command": "/absolute/path/to/python3",
+  "script": "/absolute/path/to/WeChatMCP/stdio_client.py"
+}
+```
+
+Launch with `npm run launch:deepseek -- --tool-profile local-controls`.
+Mention WeChat, 微信, 朋友圈, or a tool name in a request to include all 25
+tools directly. For example, ask “用微信 wechat_connection 查看连接状态”.
+The model sees `mcp__wechat__wechat_connection`. The prompt filter also
+recognizes follow-ups in the visible history. It helps limit prompt size
+and does not enforce authorization. The client still handles permissions
+and confirmations. A responding MCP service can report a disconnected app.
+To disable this integration, remove the opt-in file and relaunch.
+
+On macOS, the paired Web profile also shows **微信收件箱** above Settings.
+The local JARVIS WeChat receiver maintains a private, atomic snapshot at
+`~/.openclaw/wechat-bridge/forge-inbox.json` (schema version 1). This requires
+the receiver with the OllamaForge inbox feature running under the same user.
+The receiver stays connected when the browser is closed. Its single stream
+serves both apps. The authenticated loopback page subscribes to counts and
+connection status, then requests previews when you open the inbox.
+The inbox retains up to 200 previews from the past 24 hours. Viewing them
+only changes a browser-local counter. Incoming messages never initiate a
+Harness task or an outgoing message. Run `npm run test:wechat-inbox` for
+offline tests with synthetic messages.
+
+After configuring Harness, run `node test-deepseek-wechat.mjs` to exercise
+all 25 routes with a simulated peer. The following modes provide more coverage.
+
+| Option | What the test runs |
+| --- | --- |
+| `--ordinary` or `--offline` | An unrelated request or a failed simulated peer |
+| `--contract` | Discovery on the paired device, then sample argument validation and 25 round trips against a simulated peer |
+| `--live-status` | One real connection snapshot |
+| `--live-readonly` | Seven read-only checks including status, fixed self-test markers, and empty list pages |
+| `--live-status --local-models` | Local model selection without executing generated actions |
+| `--model-roundtrip --port=3081` | Local model selection followed by a real connection snapshot only when the model chose exactly that call with empty arguments |
+
+For model tests use `--port=3091` to select the alternate server or
+`--wechat-only` to limit model input to the 25 WeChat declarations.
+
 ## Privacy and verification
 
 Private backups, conversation history, accounts, models and runtime files stay
@@ -660,3 +755,7 @@ Native preservation tests assert byte-identical configuration across setup,
 launch and disconnect, protect future cloud models, and reject destructive
 launcher behavior. Live cloud, local and historical-thread checks are separate
 from unit fixtures. A source chat is retained when creating a continuation.
+
+## License
+
+Original OllamaForge code and documentation are available under the [MIT License](LICENSE). Commercial use, modification and redistribution are permitted with the copyright and permission notice retained. Third-party applications, dependencies, model weights and trademarks retain their own terms.

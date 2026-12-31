@@ -1,3 +1,4 @@
+import {loopBreaker} from './deepseek-loop-breaker.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { requestShellLoopWrapUp } from './deepseek-shell-loop-guard.mjs';
@@ -33,13 +34,15 @@ function shellProbe(exec, cwd) {
 }
 
 export function apply(ctx) {
+  const breaker = loopBreaker(ctx);
   const local = agent => localProvider(agentRoute(agent)?.provider);
   const cwd = agent => ctx.workingDirectory.get(agent.session);
   const finish = (agent, next) => requestShellLoopWrapUp(agent) ? next() : { kind: 'reject' };
   const recent = new WeakMap();
   const fileReads = new WeakMap();
   const batches = new WeakMap();
-  ctx.on('agent/pre-step', async ({ agent, messages, step }, next) => {
+  ctx.on('agent/pre-step', (input, next) => breaker.step(input, async () => {
+    const { agent, messages, step } = input;
     if (!local(agent)) return next();
     if (step === 1 || messages.some(message => ['user', 'compact-checkpoint'].includes(message.source?.kind))) {
       recent.delete(agent);
@@ -73,8 +76,10 @@ export function apply(ctx) {
       }],
     };
     return { ...decision, messages: [...decision.messages, notice] };
-  });
+  }));
   ctx.on('tools/pre-execute', async (exec, next) => {
+    const stop = breaker.before(exec);
+    if (stop) return stop;
     const { agent } = exec;
     if (!local(agent)) return next();
     const probe = shellProbe(exec, cwd(agent));

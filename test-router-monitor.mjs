@@ -40,12 +40,12 @@ function createServer(routing) {
 if (role === 'router-child') {
   runRouter(request => prepareRequest(managed, request), { interval: 150 });
   process.on('message', msg => {
-    if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
+    if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
   });
 } else if (role === 'test-controller') {
   const service = supervise({ script, port, createServer, launchd: true, heartbeatMs: 100, interval: 150 });
   process.on('message', msg => {
-    if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
+    if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
     if (msg.ping) process.send('pong');
   });
   process.once('SIGTERM', async () => { await service.close(); process.exit(); });
@@ -54,7 +54,7 @@ if (role === 'router-child') {
   process.argv[1] = fileURLToPath(new URL('./macos/router-monitor.mjs', import.meta.url));
   await import('./macos/router-monitor.mjs');
   process.on('message', msg => {
-    if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
+    if (msg.hang) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
   });
 } else if (process.platform === 'darwin') {
   await monitorRecovery();
@@ -95,7 +95,9 @@ async function monitorRecovery() {
   const monitors = [], routers = [];
   const service = supervise({
     port, script, createServer, interval: 120, timeout: 250, grace: 150,
-    monitorOptions: { script, deadline: 500, wakeGrace: 400, onStart: child => monitors.push(child) },
+    // Allow macOS timer coalescing to delay a 250 ms HTTP timeout by over a second.
+    // Keep the simulated hang longer than the recovery window.
+    monitorOptions: { script, deadline: 2000, wakeGrace: 1200, onStart: child => monitors.push(child) },
     onStart: child => routers.push(child),
   });
   const stop = new AbortController();
@@ -107,7 +109,7 @@ async function monitorRecovery() {
     const queued = post(false, false, stop.signal);
     await waitFor(async () => (await health()).active === 2);
     monitors[0].kill('SIGSTOP');
-    await delay(1200);
+    await delay(2400);
     await ready();
     assert.equal(monitors.length, 1);
     assert.equal((await health()).monitor.pid, before.monitor.pid);
@@ -130,7 +132,7 @@ async function monitorRecovery() {
     writeProgress();
     assert.equal(new TextDecoder().decode((await reader.read()).value), 'during-');
     assert.equal((await health(true)).queued, false, 'The active stream can still report progress.');
-    await waitFor(() => routers.length === 2, 8500);
+    await waitFor(() => routers.length === 2, 21000);
     await ready();
     const recovered = await health();
     assert.equal(recovered.router.controllerPid, before.router.controllerPid);

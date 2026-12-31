@@ -379,7 +379,19 @@ assert.throws(() => parseHarnessArgs(['launch', '--base-url', 'http://localhost:
   '--extra-model', 'other', '--extra-context', '131072', '--extra-base-url', 'https://example.org/v1']), /loopback/);
 assert.equal(kv4Providers['ollamaforge-local'].streamIdleTimeoutMs, INFERENCE_TIMEOUT_MS);
 assert.equal(kv4Providers['ollamaforge-local-alt'].streamIdleTimeoutMs, MLX_KV4_OUTPUT_TIMEOUT_MS);
-assert.deepEqual(kv4Providers['ollamaforge-local-alt'].retryPolicy.retryableCodes, ['RATE_LIMIT']);
+assert.deepEqual(kv4Providers['ollamaforge-local-alt'].retryPolicy.retryableCodes, ['RATE_LIMIT', 'EMPTY_RESPONSE']);
+const preferred = { ...alternate, defaultModel: MLX_KV4_MODEL,
+  additionalModels: [{ ...alternate.additionalModels[0], model: MLX_KV4_MODEL }] };
+const preferredPatch = buildHarnessPatch(preferred);
+assert.deepEqual(preferredPatch[1].config, { provider: 'ollamaforge-local-alt', model: MLX_KV4_MODEL });
+assert.deepEqual(preferredPatch[0], kv4Patch[0]);
+assert.deepEqual(preferredPatch[3], kv4Patch[3]);
+assert.equal(resolveHarnessOptions(parseHarnessArgs(['launch']), preferred)['default-model'], MLX_KV4_MODEL);
+assert.equal(resolveHarnessOptions(parseHarnessArgs(['launch', '--default-model', 'main']), preferred)['default-model'], 'main');
+assert.equal(resolveHarnessOptions({ command: 'connect', model: 'new-provider-model' }, preferred)['default-model'], undefined);
+assert.throws(() => buildHarnessPatch({ ...preferred, defaultModel: 'missing' }), /Default model/);
+assert.deepEqual(buildHarnessPatch({ ...selectable, defaultModel: 'long' })[1].config,
+  { provider: 'ollamaforge-local', model: 'long' });
 const mixedInputs = await discoverConnection({
   'base-url': 'http://localhost:9999/v1', model: 'long', context: 131072,
   'extra-model': 'short', 'extra-context': 65536,

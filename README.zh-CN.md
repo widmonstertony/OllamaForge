@@ -2,6 +2,12 @@
 
 [English](README.md) | **简体中文**
 
+[交互演示和安装指南](https://widmonstertony.github.io/OllamaForge/?lang=zh) · [混合模式说明](HYBRID.md#中文) · [MIT 许可证](LICENSE)
+
+从 Codex 的同一个模型菜单选择云端或本地模型，也可以让 OpenClaw 和 DeepSeek Harness 使用本地推理服务。
+
+![OllamaForge · Codex → Gateway → Cloud / Local](docs/route.svg)
+
 **Windows / macOS 可选统一菜单**：配置好本地模型后执行 `npm run hybrid:enable`。
 详见[动态混合网关](HYBRID.md#中文)：登录静默自启，官方目录自动刷新，本地按需加载。
 
@@ -346,6 +352,18 @@ Git/GitHub Desktop 的 Git。Qwen 使用官方
 
 ## DeepSeek Harness 连接同一个本地模型
 
+### 微信收件箱（macOS）
+
+使用已配对的微信客户端和 `local-controls` 配置时，左侧栏设置上方会出现「微信收件箱」。新消息自动更新角标，点开可按「全部」「私聊」「群聊」「@我」查看。查看只清除当前浏览器的角标，不会改变微信的已读状态，也不会自动回复或把消息送入当前编程对话。
+
+后台接收依赖同一 Mac 用户下的 JARVIS 微信接收服务。服务与 OllamaForge 共用一条消息连接，网页关闭时仍会接收。接收器在 `~/.openclaw/wechat-bridge/forge-inbox.json` 中保存最近 24 小时内最多 200 条预览。网页只在打开收件箱时读取预览。若显示「等待微信接收服务」，请检查 `ai.jarvis.wechat-bridge` 是否运行并支持此文件格式。
+
+运行 `npm run test:wechat-inbox` 可离线测试收件箱，不需要真实消息。
+
+### 启动 Harness
+
+配置多个本地模型后，使用 `npm run launch:deepseek -- --default-model <已配置的模型标识>` 设置新会话的默认模型，已有会话保留原选择。
+
 已有本地服务的电脑在**原仓库目录**拉取更新后，运行以下命令即可升级并打开中文界面。
 
 ```sh
@@ -543,3 +561,7 @@ npm run test:strata-startup
 原生保护测试校验 setup、launch、disconnect 前后主配置逐字节不变，保护以后新增的云端模型，
 并拒绝会强制关闭应用的启动脚本。真实云端、本地和旧对话验收与单元测试分别进行。
 创建接续分支时保留原对话。
+
+## 许可证
+
+OllamaForge 的原创代码和文档采用 [MIT 许可证](LICENSE)，允许商用、修改和再发布，须保留版权与许可声明。第三方应用、依赖、模型权重和商标仍适用各自条款。
