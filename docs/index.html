@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OllamaForge · Cloud and local models in Codex</title>
+<meta name="description" content="Explore how OllamaForge routes Codex requests, set up local models, and connect DeepSeek Harness or OpenClaw.">
+<meta name="theme-color" content="#f8f7ef"><link rel="stylesheet" href="style.css"><script src="site.js" defer></script></head>
+<body>
+<header><a class="brand" href="#top"><i aria-hidden="true"></i>OllamaForge</a><nav><a class="wide" href="#setup" data-zh="安装">Setup</a><a href="https://github.com/widmonstertony/OllamaForge">GitHub ↗</a><button id="lang">中文</button></nav></header>
+<main id="top">
+<section class="hero">
+<div><small data-zh="开源工具　/　Windows + macOS">Open source　/　Windows + macOS</small>
+<h1><span data-zh="云端和本地">Cloud or local.</span><br><em data-zh="一个菜单。">One picker.</em></h1>
+<p class="intro" data-zh="在同一个 Codex 对话里切换模型。云端列表照常刷新，本地模型排在后面，需要时再加载。">Switch models in the same Codex conversation. Keep the live cloud catalog and add local models that load on demand.</p>
+<div class="actions"><a class="cta" href="#setup" data-zh="开始安装 ↓">Get started ↓</a><a class="doc" href="https://github.com/widmonstertony/OllamaForge/blob/main/HYBRID.md" data-zh="混合模式详解 ↗">Read the guide ↗</a></div></div>
+<div class="console" id="sim">
+<div class="bar"><b data-zh="请求路径演示">Route simulator</b><span data-zh="仅模拟">Simulation</span></div>
+<div class="switch"><button id="cloud" aria-pressed="false" data-zh="云端模型">Cloud model</button><button id="local" aria-pressed="true" data-zh="本地模型">Local model</button></div>
+<svg viewBox="0 0 440 216" aria-hidden="true" fill="none">
+<g stroke="#5d625e" stroke-width="2"><path d="M220 40v26"/><path class="cloud" d="M220 112v8q0 14 -14 14H108q-15 0 -15 15v15"/><path class="local" d="M220 112v8q0 14 14 14h98q15 0 15 15v15"/></g>
+<g fill="#252a28" stroke="#737971"><rect x="153" y="2" width="134" height="38" rx="19"/><rect x="121" y="66" width="198" height="46" rx="7" fill="#f6f3ea"/><rect class="cloud" x="8" y="164" width="170" height="48" rx="6"/><rect class="local" x="262" y="164" width="170" height="48" rx="6"/></g>
+<g text-anchor="middle" fill="#fff" font-size="16" font-family="monospace"><text x="220" y="27">Codex</text><text x="220" y="94" fill="#151918">127.0.0.1:11439</text><text x="93" y="194">OpenAI</text><text x="347" y="194">Local runtime</text></g>
+</svg>
+<p id="explain" aria-live="polite"></p>
+</div></section>
+<section class="features">
+<article><small>01 / Codex</small><h2 data-zh="保留云端更新">Keep cloud updates</h2><p data-zh="网关保留官方模型的排序。能看到哪些模型，取决于账号权限和客户端刷新时间。">The gateway preserves the official model order. Availability follows your account access and the client’s refresh cycle.</p></article>
+<article><small>02 / DeepSeek Harness</small><h2 data-zh="让编程任务跑在本机">Code on your hardware</h2><p data-zh="将 Harness 的网页和命令行接入本地推理服务。为新任务选默认模型，已有会话保留原选择。">Connect web and headless sessions to local inference. Choose a default for new tasks while existing sessions keep their selection.</p></article>
+<article><small>03 / OpenClaw</small><h2 data-zh="连接你的助手">Connect your assistant</h2><p data-zh="从同一份安装目录配置 OpenClaw 的本地模型连接。查看仓库中对应平台的启动和恢复步骤。">Configure local inference for OpenClaw from the same checkout. The repository covers platform-specific startup and recovery.</p></article>
+</section>
+<section id="setup">
+<div><small data-zh="安装指南　/　先从命令行开始">Setup　/　Start with the CLI</small>
+<h2 data-zh="先跑通本地模型">Run a local model</h2>
+<p data-zh="准备 Git、Node.js 24.24.0、Codex CLI 和已启动的 Ollama。先在 Ollama 中安装一个模型。请把仓库放在固定目录。">Install Git, Node.js 24.24.0 and the Codex CLI. Start Ollama and install a model first. Keep the checkout in a permanent folder.</p>
+<a class="doc" id="readme" href="https://github.com/widmonstertony/OllamaForge#readme" data-zh="查看完整说明 ↗">Full instructions ↗</a></div>
+<div class="terminal"><div class="bar"><div><button id="mac" aria-pressed="true">macOS</button><button id="win" aria-pressed="false">Windows / Linux</button></div><button id="copy" data-zh="复制" aria-live="polite">Copy</button></div>
+<pre><code id="commands">git clone https://github.com/widmonstertony/OllamaForge.git
+cd OllamaForge
+npm run setup
+npm run models
+npm run launch</code></pre></div>
+</section>
+<section class="faq">
+<details open><summary data-zh="怎样启用桌面端的统一菜单？">How do I enable the desktop picker?</summary>
+<p data-zh="仅适用于已用 ChatGPT 登录、使用默认 OpenAI 提供商的 Windows 和 macOS 桌面端。先完成当前任务，确认 Ollama 能随登录启动，运行下方命令，再重新打开 Codex。已有自定义网关、固定目录或 API 密钥配置时请先阅读混合模式说明。">On Windows and macOS, sign in with ChatGPT using the standard OpenAI provider. Finish active work and enable Ollama at login. Run the command below and reopen Codex. Read the hybrid guide first if using a custom endpoint, pinned catalog or API key.</p><code>npm run hybrid:enable</code></details>
+<details><summary data-zh="哪些信息会经过网关？">What can the gateway see?</summary><p data-zh="两条路径都依赖本机网关。它能看到请求和登录标头，只应在可信电脑上启用。转给本地模型时会移除云端凭据。Codex 的账号功能和工具仍可能联网。本页演示不会连接你的电脑或模型。">Both paths depend on the gateway. It sees requests and login headers, so use a trusted machine. Cloud credentials are stripped from local inference requests. Codex tools and account features may still use the network. This demo never contacts your models.</p></details>
+<details><summary data-zh="怎样恢复原有设置？">How do I turn it off?</summary><p data-zh="先选择云端模型作为默认值，退出 Codex，回到同一个目录和配置环境执行下方命令。保留已有会话和模型。">Select a cloud default, quit Codex and run this from the same checkout and CODEX_HOME. Chats and models stay in place.</p><code>npm run hybrid:disable</code></details>
+</section>
+</main>
+<footer><a href="https://tonytan.me/projects/ollamaforge" data-zh="项目故事 · Tony Tan ↗">Project story · Tony Tan ↗</a><a href="https://github.com/widmonstertony/OllamaForge/blob/main/LICENSE" data-zh="MIT 许可证 ↗">MIT license ↗</a></footer>
+</body></html>

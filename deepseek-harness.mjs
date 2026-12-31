@@ -6,9 +6,10 @@ import { spawn, spawnSync, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { installHarness } from './deepseek-install.mjs';
 import { localCompactionPolicy, rewriteCompactionTree } from './deepseek-compaction.mjs';
-import { ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
+import { FLASH48_PROVIDER, FLASH48_MODEL, FLASH48_URL, ALTERNATE_LOCAL_PROVIDER, PRIMARY_LOCAL_PROVIDER, INFERENCE_TIMEOUT_MS, MLX_KV4_MODEL, MLX_KV4_OUTPUT_TIMEOUT_MS } from './deepseek-inference-fetch.mjs';
 import { webTimeoutPatch } from './deepseek-stall.mjs';
 import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
+import { wechatEntries } from './deepseek-wechat-mcp.mjs';
 
 export const DSH_VERSION = '0.4.0-rc.1';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
@@ -30,7 +31,7 @@ export function parseHarnessArgs(args) {
     const key = args[i];
     if (key === '--no-open') { options.noOpen = true; continue; }
     if (key === '--apply' && options.command === 'repair-workspace') { options.apply = true; continue; }
-    if (!['--base-url', '--model', '--context', '--extra-model', '--extra-context', '--extra-base-url', '--tool-profile', '--browser-mode', '--api', '--port', '--workspace'].includes(key) || !args[i + 1]) throw new Error(`Invalid option: ${key}`);
+    if (!['--base-url', '--model', '--default-model', '--context', '--extra-model', '--extra-context', '--extra-base-url', '--tool-profile', '--browser-mode', '--api', '--port', '--workspace'].includes(key) || !args[i + 1]) throw new Error(`Invalid option: ${key}`);
     options[key.slice(2)] = args[++i];
   }
   options.port = Number(options.port);
@@ -59,6 +60,7 @@ export function resolveHarnessOptions(options, saved = {}, explicitPort = false)
     Object.assign(previous, {
       'base-url': saved.baseURL, model: saved.model, context: saved.contextWindow, api: saved.api,
     });
+    if (saved.defaultModel) previous['default-model'] = saved.defaultModel;
     const extra = saved.additionalModels?.[0];
     if (extra) Object.assign(previous, { 'extra-model': extra.model, 'extra-context': extra.contextWindow });
     if (extra?.baseURL) previous['extra-base-url'] = extra.baseURL;
@@ -202,6 +204,11 @@ export function buildHarnessPatch(connection) {
   const primary = models.filter(model => !alternate.includes(model));
   const alternateURL = alternate[0]?.baseURL;
   if (alternate.some(model => model.baseURL !== alternateURL)) throw new Error('Use one alternate local endpoint.');
+  // Stored sessions and per-provider compaction policies refer to these IDs.
+  // A new default changes the selection only, never the provider-to-URL mapping.
+  const selected = models.find(entry => entry.model === (connection.defaultModel ?? connection.model));
+  if (!selected) throw new Error('Default model must be one of the configured local models.');
+  const selectedProvider = alternate.includes(selected) ? ALTERNATE_LOCAL_PROVIDER : PRIMARY_LOCAL_PROVIDER;
   const hasKV4Alternate = alternate.some(model => model.model === MLX_KV4_MODEL);
   const controls = connection.toolProfile === 'local-controls' ? [{ id: 'ollamaforge-local-controls', name: pathToFileURL(path.join(ROOT, 'deepseek-local-tools.mjs')).href }] : [];
   const ollamaResponses = connection.baseURL === 'http://127.0.0.1:11434/v1' && connection.api === 'openai-responses';
@@ -228,7 +235,7 @@ export function buildHarnessPatch(connection) {
         } } } : {}),
       ...(isStrata(available[0]) ? { reasoning: 'off' } : {}),
       baseURL: validateLocalURL(endpoint), timeoutMs, streamIdleTimeoutMs: timeoutMs,
-      retryPolicy: { mode: 'normal', maxRetries: 1, ...(slow ? { retryableCodes: ['RATE_LIMIT'] } : {}) },
+      retryPolicy: { mode: 'normal', maxRetries: 1, ...(slow ? { retryableCodes: ['RATE_LIMIT', 'EMPTY_RESPONSE'] } : {}) },
       models: available.map(model => ({ id: model.model, name: harnessModelName(model), contextWindow: model.contextWindow,
         maxTokens: Math.min(extendedOutput(model) ? 16384 : 8192, Math.floor(model.contextWindow / 4)),
         input: (model.images ?? images) ? ['text', 'image'] : ['text'],
@@ -242,8 +249,8 @@ export function buildHarnessPatch(connection) {
       [PRIMARY_LOCAL_PROVIDER]: provider(connection.baseURL, primary, 'OllamaForge Local', connection.images),
       ...(alternateURL ? { [ALTERNATE_LOCAL_PROVIDER]: provider(alternateURL, alternate, 'OllamaForge Local · Alternate', false) } : {}),
     } } },
-    { id: 'agent-default-model', config: { provider: PRIMARY_LOCAL_PROVIDER, model: connection.model,
-      ...(strata ? { reasoningEffort: 'off' } : {}) } },
+    { id: 'agent-default-model', config: { provider: selectedProvider, model: selected.model,
+      ...(isStrata(selected) ? { reasoningEffort: 'off' } : {}) } },
     { insert: [
       ...controls,
       ...(qwen4Tools ? [{ id: 'ollamaforge-qwen4-tools', name: pathToFileURL(path.join(ROOT, 'deepseek-qwen4-tools.mjs')).href }] : []),
@@ -328,8 +335,31 @@ export function withDefaultHarnessLocale(rows = []) {
 // Opt in per checkout. Keep discovery and the saved default on Ollama so
 // an unavailable router cannot strand the next Harness launch.
 export async function buildLaunchPatch(connection, { platform = process.platform, read = json,
+  wechatFile = path.join(RUNTIME, 'wechat-mcp.json'),
   selectorFile = path.join(ROOT, '.runtime', 'flash-next', 'active-selector.json') } = {}) {
   const entries = buildHarnessPatch(connection);
+  if (platform === 'darwin' && connection.toolProfile === 'local-controls') {
+    const controls = entries.find(row => row.insert?.some(plugin => plugin.id === 'ollamaforge-local-controls'));
+    controls.insert.push(...wechatEntries(wechatFile));
+  }
+  // Independently managed Sushi endpoint. Never repoint an existing provider.
+  if (platform === 'darwin' && connection.baseURL === 'http://127.0.0.1:3081/v1' &&
+      (connection.flash48 === FLASH48_MODEL || fs.existsSync(path.join(ROOT, '.runtime', 'flash48', 'verified-selector.json')))) {
+    const profile = entries.find(row => row.id === 'llm-pi-ai').config.providers;
+    profile[FLASH48_PROVIDER] = {
+      displayName: 'OllamaForge · Sushi', api: 'openai-completions', apiKeyEnv: LOCAL_KEY,
+      baseURL: FLASH48_URL, timeoutMs: 3600000, streamIdleTimeoutMs: 3600000,
+      retryPolicy: { mode: 'normal', maxRetries: 1, retryableCodes: ['RATE_LIMIT'] },
+      compat: { thinkingFormat: 'chat-template', chatTemplateKwargs: {
+        enable_thinking: { $var: 'thinking.enabled' }, preserve_thinking: false,
+      } },
+      models: [{ id: FLASH48_MODEL, name: 'Qwen3.8 Flash-Next · Swift 1.5 Abliterated · Sushi 2bpw · 128K',
+        contextWindow: 131072, maxTokens: 8192, input: ['text'], reasoningEfforts: {off:'none',high:'high'} }],
+    };
+    entries.find(row=>row.id==='compaction-basic').config.modelPolicies.push({
+      provider: FLASH48_PROVIDER, model: FLASH48_MODEL, ...localCompactionPolicy(131072),
+    });
+  }
   if (platform !== 'darwin' || connection.baseURL !== 'http://127.0.0.1:11434/v1'
       || connection.api !== 'openai-responses' || !fs.existsSync(selectorFile)) return entries;
   const local = 'http://127.0.0.1:11441';
@@ -378,6 +408,7 @@ export function withoutTurnOverlay(rows) {
 
 export async function connectHarness(options) {
   const connection = await discoverConnection(options);
+  if (options['default-model']) connection.defaultModel = options['default-model'];
   if (connection.baseURL === 'http://127.0.0.1:11434/v1') {
     await Promise.all([connection, ...(connection.additionalModels ?? []).filter(model => !model.baseURL)].map(async model => {
       try {
@@ -394,6 +425,8 @@ export async function connectHarness(options) {
   const workspace = resolveProjectWorkspace(options.workspace ?? previous.workspace ?? ROOT);
   // JSON is valid YAML; no shared ~/.dsh profile, credential or Codex config is edited.
   const patch = JSON.stringify(await buildLaunchPatch(connection), null, 2) + '\n';
+  if (JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers[FLASH48_PROVIDER])
+    connection.flash48 = FLASH48_MODEL;
   const sourceHash = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-stall.mjs')))
@@ -401,15 +434,19 @@ export async function connectHarness(options) {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-migrate-session.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-wechat-mcp.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-cold-view.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-turn-resume.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'package.json')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'index.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'wechat-inbox.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'client.js')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-loop-breaker.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
   const inferenceURL = JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers[PRIMARY_LOCAL_PROVIDER].baseURL;
   const settings = JSON.stringify({ ...connection, inferenceURL, port: options.port, workspace, sourceHash }, null, 2) + '\n';
@@ -423,7 +460,8 @@ export async function connectHarness(options) {
       writeHarnessProfiles(patch, settings, workspace);
     },
   });
-  console.log(`Connected DeepSeek Harness ${DSH_VERSION}: ${connection.model}, ${connection.contextWindow} tokens, ${connection.baseURL}`);
+  const active = connection.additionalModels?.find(entry => entry.model === connection.defaultModel) ?? connection;
+  console.log(`Connected DeepSeek Harness ${DSH_VERSION}: ${active.model}, ${active.contextWindow} tokens, ${active.baseURL ?? connection.baseURL}`);
   return connection;
 }
 
@@ -512,13 +550,16 @@ function writeHarnessProfiles(patch, settings, workspace) {
 
 export function serveHarness() {
   if (!fs.existsSync(SETTINGS) || !fs.existsSync(PATCH)) throw new Error('Run npm run connect:deepseek first.');
-  const { port } = JSON.parse(fs.readFileSync(SETTINGS));
+  const { port, toolProfile } = JSON.parse(fs.readFileSync(SETTINGS));
+  const env = environment();
+  env.OLLAMAFORGE_WECHAT_INBOX = process.platform === 'darwin' && toolProfile === 'local-controls'
+    && wechatEntries(path.join(RUNTIME, 'wechat-mcp.json')).length ? '1' : '0';
   // Keep native stderr out of Windows PowerShell 5.1's NativeCommandError path.
   // These are UTF-8 logs; a fresh process also gets a fresh private startup URL.
   const stdout = fs.openSync(WEB_LOG, 'w');
   const stderr = fs.openSync(path.join(RUNTIME, 'web.stderr.log'), 'w');
   let child;
-  try { child = spawn(process.execPath, harnessArgs('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']), { env: environment(), stdio: ['ignore', stdout, stderr], windowsHide: true }); }
+  try { child = spawn(process.execPath, harnessArgs('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']), { env, stdio: ['ignore', stdout, stderr], windowsHide: true }); }
   finally { fs.closeSync(stdout); fs.closeSync(stderr); }
   child.on('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', code => { process.exitCode = code ?? 1; });

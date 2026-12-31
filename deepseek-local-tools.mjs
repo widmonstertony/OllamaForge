@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { wechatTools, wantsWeChat } from './deepseek-wechat-mcp.mjs';
 export const name = 'ollamaforge-qwen27b-control-tools';
 export const inject = ['llm'];
 
@@ -10,10 +11,14 @@ const desktop = ['list_apps', 'list_windows', 'launch_app', 'get_window_state', 
   'bring_to_front', 'click', 'double_click', 'type_text', 'press_key', 'hotkey',
   'set_value', 'scroll', 'drag', 'invoke_menu'].map(name => 'cua_driver_native__' + name);
 const enabled = new Set([...development, ...browser, ...desktop]);
+const wechat = new Set(wechatTools);
 
 export function apply(ctx) {
   ctx.on('llm/stream', (options, next) => options.purpose ? next()
-    : withToolView(next, tools => tools.filter(tool => enabled.has(tool.name))));
+    : withToolView(next, (tools, request) => {
+      const showWeChat = tools.some(tool => wechat.has(tool.name)) && wantsWeChat(request);
+      return tools.filter(tool => enabled.has(tool.name) || (showWeChat && wechat.has(tool.name)));
+    }));
 }
 
 // DSH 0.3 owns the tool registry and freezes the agent request. Scope
@@ -41,7 +46,7 @@ export function projectLocalTools(body) {
   if (!Array.isArray(data.tools)) return body;
   const isChat = Array.isArray(data.messages);
   const schemas = isChat ? data.tools.map(t => t.function ?? t) : data.tools;
-  const selected = views.reduce((tools, project) => project(tools), schemas);
+  const selected = views.reduce((tools, project) => project(tools, data), schemas);
   data.tools = isChat ? selected.map(tool => ({ type: 'function', function: tool })) : selected;
   if (!selected.length) {
     delete data.tools;

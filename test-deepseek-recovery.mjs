@@ -708,3 +708,22 @@ for (let index = 7; index < 13; index++) {
   assert.equal((await reportBatch(index, `new stable result ${index}`, 'curl third')).messages.length, 0);
 }
 console.log('PASS: short probes and repeated reads are bounded; missing paths receive immediate lookup guidance.');
+
+// Rehydrate a pre-fix loop. Do not present an old validation error as the
+// reason the model eventually returned an empty final answer.
+const prior=[makeEntry('turn/start',{turn},at)];
+for(let i=1;i<=163;i++){
+  const args={command:'pwd',description:'fixture '+i};
+  if(i===16)delete args.description;
+  if(i<42)args.command+=' '+i;
+  prior.push(makeEntry('tool/call',{turn,step:i,name:'bash',callId:String(i),arguments:JSON.stringify(args)},at+i*10),
+    makeEntry('tool/result',{turn,step:i,message:{toolCallId:String(i),isError:i===16,
+      content:i===16?[{type:'text',text:'INVALID_ARGS'}]:[]}},at+i*10+1));
+}
+prior.push(makeEntry('assistant/message',{turn,step:164,message:{content:[]}},at+2000),
+  makeEntry('turn/end',{turn,reason:{kind:'completed'}},at+2100));
+const priorProgress=progressView(prior,false);
+assert.match(priorProgress,/模型空回复，本轮未确认完成/);
+assert.match(priorProgress,/连续请求 122 次/);
+assert.match(priorProgress,/第 16 步曾失败，后续命令已能执行.*缺少 description/);
+console.log('PASS: earlier schema errors, 122 repeated requests and an empty ending are distinguished.');

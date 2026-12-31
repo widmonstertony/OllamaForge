@@ -1,9 +1,13 @@
+import { projectColdHistory } from './deepseek-cold-view.mjs';
 import { projectLocalTools } from './deepseek-local-tools.mjs';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { BACKSTOP_MS, monitoredFetch } from './deepseek-stall.mjs';
 import { createRequire } from 'node:module';
 
+export const FLASH48_PROVIDER = 'ollamaforge-local-flash48';
+export const FLASH48_MODEL = 'swift-1.5-qwen3.8-flash-next-abliterated-sushi-2bpw-128k';
+export const FLASH48_URL = 'http://127.0.0.1:3095/v1';
 export const PRIMARY_LOCAL_PROVIDER = 'ollamaforge-local';
 export const ALTERNATE_LOCAL_PROVIDER = 'ollamaforge-local-alt';
 
@@ -12,7 +16,7 @@ export function agentRoute(agent) {
 }
 
 export function localProvider(id) {
-  return id === PRIMARY_LOCAL_PROVIDER || id === ALTERNATE_LOCAL_PROVIDER;
+  return id === PRIMARY_LOCAL_PROVIDER || id === ALTERNATE_LOCAL_PROVIDER || id === FLASH48_PROVIDER;
 }
 
 export const INFERENCE_TIMEOUT_MS = 600_000;
@@ -31,6 +35,7 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
     const root = url.href.replace(/\/$/, '');
     return [[`${root}/chat/completions`, root], [`${root}/responses`, root]];
   }));
+  if (connection.flash48 === FLASH48_MODEL) routes.set(FLASH48_URL + '/chat/completions', FLASH48_URL);
   const kv4URL = connection.additionalModels?.find(model => model.model === MLX_KV4_MODEL && model.baseURL)?.baseURL;
   // This is the OllamaForge MLX adapter and model, not arbitrary OpenAI
   // compatible servers. Leave the worker's hard-window fallback in place.
@@ -44,13 +49,15 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
   const dispatcher = new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: INFERENCE_TIMEOUT_MS + 5_000 });
   // The KV4 worker sends SSE comments during prefill. They count as wire
   // progress for Undici even though Harness only sees generated model events.
+  const flashDispatcher = connection.flash48 === FLASH48_MODEL &&
+    new Agent({ headersTimeout: BACKSTOP_MS + 5000, bodyTimeout: BACKSTOP_MS + 5000 });
   const kv4Dispatcher = kv4URL && new Agent({ headersTimeout: INFERENCE_TIMEOUT_MS + 5_000, bodyTimeout: MLX_KV4_BODY_IDLE_MS });
   return (input, init) => {
     const url = input instanceof URL ? input.href : input;
     if (init?.method !== 'POST' || !routes.has(url) || init.dispatcher) {
       return defaultFetch(input, init);
     }
-    const options = { ...init, dispatcher: kv4Dispatcher && routes.get(url) === kv4URL ? kv4Dispatcher : dispatcher };
+    const options = { ...init, dispatcher: flashDispatcher && routes.get(url) === FLASH48_URL ? flashDispatcher : kv4Dispatcher && routes.get(url) === kv4URL ? kv4Dispatcher : dispatcher };
     if (mlx && url === chat && typeof options.body === 'string') {
       // Harness already maintains the durable conversation checkpoint. At
       // MLX's 75% default, a separate summary can re-prefill the same long
@@ -61,7 +68,7 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
         options.body = JSON.stringify(body);
       }
     }
-    const body = projectLocalTools(options.body);
+    const body = projectColdHistory(url, projectLocalTools(options.body));
     if (body !== options.body) {
       options.body = body;
       options.headers = new Headers(options.headers);
