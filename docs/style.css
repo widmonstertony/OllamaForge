@@ -29,11 +29,10 @@ p{color:#50554e;margin:16px 0;max-width:54ch}
 .switch button{flex:1;padding:10px 0;border-radius:8px;font-size:15px}
 button[aria-pressed="false"]{color:#bfc6be}
 .switch [aria-pressed="true"]{background:var(--accent);color:#140f09}
-svg{width:100%;display:block}
-.console:not(.remote) .local,.remote .cloud{stroke:#ff7a4c;stroke-width:3}
-.console:not(.remote) path.local,.remote path.cloud{stroke-dasharray:8 5;animation:flow .7s linear infinite}
-@keyframes flow{to{stroke-dashoffset:-26}}
-@media(prefers-reduced-motion:reduce){path{animation:none!important}}
+#ask,#answer{padding:14px 18px;max-width:90%;border-radius:15px}
+#ask{background:#f8f7ef;color:var(--ink);margin:0 0 22px auto;border-bottom-right-radius:3px}
+#when{font:600 13px monospace;color:#ffac88}
+#answer{background:#343b36;color:white;margin:8px 0;border-top-left-radius:3px}
 #explain{font-size:15px;color:#ebeee8;background:var(--ink);min-height:3.2em;margin:18px 0 0}
 .features{grid-template-columns:repeat(3,1fr);align-items:start;gap:4%;padding:52px 0}
 h2{margin:16px 0 0;font-size:26px;letter-spacing:-.045em;line-height:1.22}

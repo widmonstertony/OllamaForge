@@ -18,7 +18,7 @@ export function loadGatewayIdentity(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-export async function connectGateway({ config, identity, timeoutMs = 15000, WebSocketClass = WebSocket }) {
+export async function connectGateway({ config, identity, platform = process.platform, clientVersion = '2026.10.8', timeoutMs = 15000, WebSocketClass = WebSocket }) {
   const port = config.gateway?.port ?? 18789;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid local Gateway port.');
   const auth = config.gateway?.auth;
@@ -69,11 +69,11 @@ export async function connectGateway({ config, identity, timeoutMs = 15000, WebS
         const { nonce, ts } = msg.payload ?? {};
         if (typeof nonce !== 'string' || !Number.isSafeInteger(ts) || ts < 0) throw new Error('Invalid Gateway challenge.');
         const scopes = ['operator.read', 'operator.write'];
-        const payload = ['v3', identity.deviceId, 'cli', 'cli', 'operator', scopes.join(','), String(ts), token ?? '', nonce, 'win32', ''].join('|');
+        const payload = ['v3', identity.deviceId, 'cli', 'cli', 'operator', scopes.join(','), String(ts), token ?? '', nonce, platform, ''].join('|');
         const publicKey = crypto.createPublicKey(identity.publicKeyPem).export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64url');
         const hello = await request('connect', {
           minProtocol: 4, maxProtocol: 4,
-          client: { id: 'cli', version: '2026.10.8', platform: 'win32', mode: 'cli' },
+          client: { id: 'cli', version: clientVersion, platform, mode: 'cli' },
           role: 'operator', scopes, caps: [], auth: token ? { token } : { password },
           device: { id: identity.deviceId, publicKey, signedAt: ts, nonce,
             signature: crypto.sign(null, Buffer.from(payload), identity.privateKeyPem).toString('base64url') },

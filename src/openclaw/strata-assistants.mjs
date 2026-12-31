@@ -78,7 +78,10 @@ async function serve(kind) {
 
 try {
   const command = process.argv[2] ?? 'connect';
-  if (command === 'connect') await connect();
+  if (process.platform === 'darwin' && ['connect','launch'].includes(command)) {
+    process.argv[2] = command === 'connect' ? 'setup' : 'launch';
+    await import('../../macos/openclaw.mjs');
+  } else if (command === 'connect') await connect();
   else if (command === 'serve-openclaw') await serve('openclaw');
   else if (command === 'serve-jarvis') await serve('jarvis');
   else if (command === 'warm-openclaw') {

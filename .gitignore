@@ -45,6 +45,9 @@
 !Launch-Codex-Connected.ps1
 !macos/
 macos/*
+!macos/openclaw.mjs
+!macos/OpenClaw.command
+!macos/JARVIS.command
 !macos/local-codex.mjs
 !macos/install-cloud-shortcut.mjs
 !macos/ollama-chatgpt-hybrid.mjs
@@ -123,6 +126,8 @@ docs/*
 !src/harness/deepseek-wechat-mcp.mjs
 !src/harness/deepseek-working-context.mjs
 !src/openclaw/
+!src/openclaw/macos-install.mjs
+!src/openclaw/macos-profile.mjs
 !src/openclaw/openclaw-gateway.mjs
 !src/openclaw/openclaw-performance.mjs
 !src/openclaw/openclaw-startup.mjs
@@ -171,6 +176,7 @@ docs/*
 !tests/test-macos-ollama-chatgpt-hybrid.mjs
 !tests/test-native-model-isolation.mjs
 !tests/test-native-thread-repair.mjs
+!tests/test-macos-openclaw.mjs
 !tests/test-openclaw-live.mjs
 !tests/test-openclaw-startup.mjs
 !tests/test-repair-codex-thread.mjs

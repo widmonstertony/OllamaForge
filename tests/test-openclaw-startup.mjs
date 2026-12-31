@@ -78,7 +78,7 @@ class FakeSocket extends EventTarget {
       assert.deepEqual(params.scopes, ['operator.read', 'operator.write']);
       assert(!params.scopes.includes('operator.admin'));
       assert.equal(params.device.nonce, 'fresh-nonce');
-      const payload = ['v3', identity.deviceId, 'cli', 'cli', 'operator', params.scopes.join(','), '1000', 'fixture-only', 'fresh-nonce', 'win32', ''].join('|');
+      const payload = ['v3', identity.deviceId, 'cli', 'cli', 'operator', params.scopes.join(','), '1000', 'fixture-only', 'fresh-nonce', process.platform, ''].join('|');
       assert(crypto.verify(null, Buffer.from(payload), identity.publicKeyPem, Buffer.from(params.device.signature, 'base64url')));
       queueMicrotask(() => this.emit({ type: 'res', id: message.id, ok: true, payload: { type: 'hello-ok', protocol: 4 } }));
     } else if (message.method === 'agent.wait') {

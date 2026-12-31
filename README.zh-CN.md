@@ -4,23 +4,57 @@
 
 [交互演示和安装指南](https://widmonstertony.github.io/OllamaForge/?lang=zh) · [混合模式说明](HYBRID.md#中文) · [MIT 许可证](LICENSE)
 
-从 Codex 的同一个模型菜单选择云端或本地模型，也可以让 OpenClaw 和 DeepSeek Harness 使用本地推理服务。
+**OllamaForge 把你电脑上的模型接到个人助理。** 我平时在手机上找 JARVIS，问它最近错过了什么、哪些消息需要回复。需要写代码时，再让 DeepSeek Harness 或 Codex 使用同一台电脑上的模型。
 
-![OllamaForge · Codex → Gateway → Cloud / Local](docs/route.svg)
+### 从个人助理开始
 
-## 从哪里开始
+Mac 用户先安装 Node.js 24.22.3 或更新的 24.x 和 npm，再双击 [JARVIS.command](macos/JARVIS.command)。不需要安装 Codex。
+
+| 我想做什么 | 入口 |
+| --- | --- |
+| 查看已有助理 | 启动时查看 QQ、微信和晨报状态。选 **1** 打开原 OpenClaw 控制台 |
+| 第一次用小龙虾 | 先启动本地模型，选 **2** 安装并打开独立的 OpenClaw。选 **5** 实测回复 |
+| 从手机聊天 | 选 **3** 接 QQ，选 **4** 接微信 ClawBot。已接入的渠道留在原服务 |
+| 在 Windows 上使用 | 见 [Strata 接入说明](#openclaw-和-leettutor-jarvis-连接-stratawindows) |
+
+**我的使用方式**　早上 8 点，JARVIS 汇总邮件和微信群未读，把待办发到手机的私人晨报。白天可以问“最近八小时我错过了什么？”或让它拟一条回复。这个例子需要自行配置设备桥、邮箱授权、定时任务和推送。扫码接入微信 ClawBot 只提供私聊，不会自动读你的其他聊天。
+
+![从 QQ 和微信连接 OpenClaw，使用本地模型和选配的云端服务](docs/route.svg)
+
+## 项目目录
 
 | 你想做什么 | 入口 |
 | --- | --- |
-| 在 Codex 里切换云端和本地模型 | [混合模式](HYBRID.md#中文) · [Codex 源码](src/codex/) |
 | 连接小龙虾或 JARVIS | [OpenClaw 接入](src/openclaw/) · [Strata](src/strata/) |
 | 修改 DeepSeek Harness | [启动入口](deepseek-harness.mjs) · [辅助模块](src/harness/) · [进度界面](deepseek-progress/) |
+| 在 Codex 里切换云端和本地模型 | [混合模式](HYBRID.md#中文) · [Codex 源码](src/codex/) |
 | 找安装脚本或模型模板 | [Windows](windows/) · [macOS](macos/) · [模型模板](models/) |
 | 跑回归测试 | 在仓库根目录执行 `npm test`，测试放在 [tests](tests/) |
 
-Windows 的 Strata 集成按需安装官方 OpenClaw 运行包。仓库只提供接入、启动和就绪检查。个人账号、会话、消息及晨报配置留在本机。
+macOS 可双击 [OpenClaw.command](macos/OpenClaw.command) 安装独立的 OpenClaw 并连接本地模型。Windows 可通过 Strata 接入。个人账号、会话、消息及晨报配置留在本机。
 
 已有的快捷方式、登录任务和 Harness 配置依赖根目录里的一些固定路径。升级时请保留这些文件，从仓库根目录运行原来的 npm 命令。
+
+## macOS 上的 OpenClaw、QQ 和微信
+
+安装 Node.js 24.22.3 或更高的 24.x 和 npm，先启动本机模型服务。双击 `macos/OpenClaw.command` 或在仓库根目录运行 `npm run launch:macos-openclaw`。首次启动下载 OpenClaw 2026.11.6，验证配置后打开本地控制台。保持终端打开，按 Ctrl+C 只停止独立实例。
+
+安装器优先复用独立配置，再读取原 OpenClaw 的本地模型参数，否则查询 Ollama 的 11434 端口。仅接受无需私有密钥的本机 HTTP /v1 接口。没有自动下载模型。若服务有多个模型，请在首次安装时指定参数。
+
+```sh
+npm run setup:macos-openclaw -- --base http://127.0.0.1:3081/v1 --model MODEL_ID --context 131072
+npm run test:macos-openclaw
+npm run status:macos-openclaw
+npm run connect:macos-qq
+npm run connect:macos-wechat
+npm run launch:macos-openclaw
+```
+
+把 `MODEL_ID`、端口和上下文长度替换为服务实际值。安装目录为 `~/Library/Application Support/OllamaForge/OpenClaw`，默认网关只监听本机 19789。自测使用临时配置和 20789 端口，向本地模型发一次随机校验码，不连接渠道。原 JARVIS 的账号、会话、启动项和晨报不会复制到新实例。
+
+**接入渠道**　先停止独立实例，保留原 JARVIS 运行。按需执行上面一个接入命令，在本机终端按提示扫码，再启动独立实例。已在原 OpenClaw 配置的渠道会跳过。新 QQ 机器人只允许白名单私聊，群聊关闭。微信 ClawBot 用于私聊，微信私人收件箱和群摘要依赖另行部署的设备桥。状态命令区分原服务与独立实例，只显示运行状态。接入账号后，消息会经过对应平台。
+
+## 可选的 Codex 接入
 
 **Windows / macOS 可选统一菜单**：配置好本地模型后执行 `npm run hybrid:enable`。
 详见[动态混合网关](HYBRID.md#中文)：登录静默自启，官方目录自动刷新，本地按需加载。
