@@ -242,3 +242,4 @@ docs/*
 !src/cloudflare/apple/build.sh
 !src/cloudflare/apple/Source/
 !src/cloudflare/apple/Source/App.swift
+!src/cloudflare/voice-cloud.mjs

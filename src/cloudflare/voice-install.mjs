@@ -29,7 +29,7 @@ if(app){
   if(!existsSync(key))writeFileSync(key,randomBytes(32).toString('base64url')+'\n',{mode:0o600,flag:'wx'});
 }
 for(const name of ['voice-host.mjs','voice-lamp.mjs'])copyFileSync(new URL(name,import.meta.url),join(dir,name));
-writeFileSync(join(dir,'voice.json'),JSON.stringify({dist,app}),{mode:0o600});
+writeFileSync(join(dir,'voice.json'),JSON.stringify({dist,app,climate:!!app&&process.argv.includes('--thermostat'),home:!!app&&process.argv.includes('--home-lights')}),{mode:0o600});
 const args=[process.execPath,'--env-file-if-exists='+join(homedir(),'.openclaw','.env'),binary];
 const data='<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'+
  '<key>Label</key><string>'+label+'</string><key>ProgramArguments</key><array>'+

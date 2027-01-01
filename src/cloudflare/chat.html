@@ -15,14 +15,15 @@ article.user{color:#9cead9}output{display:block;margin-bottom:16px}
 #vault p{margin:12px 0}#vault button{display:inline-block;width:auto;padding:10px;margin:5px 3px 0 0;font-size:14px}
 #vault input{margin-bottom:8px}#vault hr{border:0;border-top:1px solid #386278;margin:16px 0}
 #vaultButton[hidden]{display:none}
-#voiceLaunch[hidden],#lightPanel[hidden]{display:none}
+#voiceRoom #voicePaths[hidden],#voiceLaunch[hidden],#lightPanel[hidden]{display:none}
 .row{flex-wrap:wrap}
 #voiceRoom{width:min(420px,94vw);max-height:90dvh;overflow:auto;background:radial-gradient(ellipse at 50% 25%,#10364b,#05131f 70%);color:#e3faff;border:1px solid #367b91;border-radius:22px;padding:20px;font:16px/1.5 system-ui}
 #voiceRoom::backdrop{background:#010912cf}
 #voiceRoom button,#voiceRoom input{display:block;min-height:44px;padding:9px 12px;margin:0;border:1px solid #377084;border-radius:12px;font:inherit;color:inherit;background:#082235}
 #voiceRoom .voiceRow{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #voiceRoom #providers{margin-top:18px}
-#providers button,#lightPanel button{flex:1}
+#providers button,#voicePaths button,#lightPanel button{flex:1}
+#voicePaths{margin-top:8px}
 #voiceRoom [aria-pressed=true],#voiceRoom #voiceToggle,#voiceRoom #accept{background:#83f4ed;color:#03202d;font-weight:650}
 #voiceWave{display:flex;align-items:center;justify-content:center;gap:6px;height:88px}
 #voiceWave i{background:#63def5;width:4px;height:10px;border-radius:10px;box-shadow:0 0 15px #4ed4ef}
@@ -60,17 +61,21 @@ article.user{color:#9cead9}output{display:block;margin-bottom:16px}
     <button type="button" aria-pressed="true" data-live="gpt">GPT Live</button>
     <button type="button" aria-pressed="false" data-live="gemini">Gemini Live</button>
   </div>
+  <div class="voiceRow" id="voicePaths">
+    <button type="button" data-path="cloud" aria-pressed="true">云端直连</button>
+    <button type="button" data-path="mac" aria-pressed="false">Mac 备用</button>
+  </div>
   <div id="voiceWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
   <div id="voiceState" role="status">等待开始</div>
   <p id="words" dir="auto"></p>
   <section id="lightPanel" hidden>
     <strong id="proposal"></strong>
-    <input id="lightKey" type="password" maxlength="43" placeholder="粘贴灯控密钥" autocomplete="off" aria-label="灯控密钥">
+    <input id="lightKey" type="password" maxlength="43" placeholder="粘贴家庭密钥" autocomplete="off" aria-label="家庭密钥">
     <div class="voiceRow"><button type="button" id="decline">取消</button><button type="button" id="accept">确认本次</button></div>
   </section>
   <p id="readback" role="status"></p>
   <button id="voiceToggle" type="button">开始通话</button>
-  <small>语音经 Cloudflare 和你的 Mac 转到所选模型　切换会重新开始通话　语音不加入聊天备份</small>
+  <small>云端直连由 Cloudflare 连接模型　仅家庭控制需要 Mac　备用模式经 Mac 转发语音　切换会重新开始通话</small>
 </dialog>
 <dialog id="vault" aria-labelledby="vaultTitle">
 <strong id="vaultTitle">Save recent turns</strong>
@@ -126,8 +131,9 @@ form.onsubmit=async e=>{
       const data=await r.json();
       if(active!==task)return;
       if(!r.ok)throw Error('Check your access code');
+      voice.configure(data.cloudVoice||[]);
       document.getElementById('voiceLaunch').hidden=!data.live;
-    vaultButton.hidden=!data.archive;
+      vaultButton.hidden=!data.archive;
       picker.replaceChildren(...data.data.map(m=>new Option(m.owned_by==='local'?'Local Mac':'Workers AI · '+m.id.split('/').at(-1),m.id)));
       picker.value='ollamaforge-local';picker.onchange();
       get('section').hidden=false;get('#unlock').hidden=true;
@@ -238,7 +244,23 @@ for(const button of archiveDialog.querySelectorAll('[data-command]'))button.oncl
 const voice=(()=>{
   const ui=id=>document.getElementById(id);
   const room=ui('voiceRoom'),toggle=ui('voiceToggle'),status=ui('voiceState'),light=ui('lightPanel');
-  let selected='gpt',active=null;
+  let selected='gpt',active=null,route='mac',cloudModels=[];
+  function choose(path){
+    route=path;
+    for(const b of room.querySelectorAll('[data-path]'))b.setAttribute('aria-pressed',String(b.dataset.path===path));
+    if(path==='cloud'&&!cloudModels.includes(selected))selected=cloudModels[0];
+    for(const b of room.querySelectorAll('[data-live]')){
+      b.setAttribute('aria-pressed',String(b.dataset.live===selected));
+      b.textContent=(b.dataset.live==='gpt'?'GPT Live':'Gemini Live')+
+        (path==='cloud'&&!cloudModels.includes(b.dataset.live)?'　仅 Mac':'');
+    }
+    if(active)start();else status.textContent='等待开始';
+  }
+  function configure(models){
+    cloudModels=models;
+    ui('voicePaths').hidden=!models.length;
+    choose(models.length?'cloud':'mac');
+  }
   const endpoint=location.pathname.replace(/\/$/,'')+'/v1/live';
   function silence(c){
     for(const source of c.playing)source.stop();
@@ -292,7 +314,7 @@ const voice=(()=>{
     let key='';
     if(yes){
       const secret=ui('lightKey').value.trim();
-      if(!/^[\w-]{43}$/.test(secret)){ui('readback').textContent='请输入正确的灯控密钥';return}
+      if(!/^[\w-]{43}$/.test(secret)){ui('readback').textContent='请输入正确的家庭密钥';return}
       const enc=new TextEncoder();
       const k=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
       const proof=await crypto.subtle.sign('HMAC',k,enc.encode(JSON.stringify([p.id,p.nonce,p.args])));
@@ -300,7 +322,7 @@ const voice=(()=>{
     }
     if(active!==c||c.proposal!==p||c.socket.readyState!==1)return;
     c.proposal=null;clearTimeout(c.expiry);light.hidden=true;
-    ui('readback').textContent=yes?'正在核对灯具状态':'已取消';
+    ui('readback').textContent=yes?'正在核对设备状态':'已取消';
     c.socket.send(JSON.stringify({type:yes?'approve':'reject',nonce:p.nonce,key}));
   }
   function receive(c,event){
@@ -309,25 +331,31 @@ const voice=(()=>{
     const m=JSON.parse(event.data);
     if(m.type==='ready'){
       clearTimeout(c.timer);listen(c);ui('voiceWave').classList.add('live');
-      status.textContent=(m.model==='gpt'?'GPT Live':'Gemini Live')+'　正在聆听';
+      status.textContent=(m.model==='gpt'?'GPT Live':'Gemini Live')+(m.route==='cloud'?'　云端直连':'　Mac 备用')+'　正在聆听';
     }
     if(m.type==='transcript')ui('words').textContent=m.text;
     if(m.type==='clear')silence(c);
     if(m.type==='end')hangup(m.reason);
     if(m.type==='prompt'){
       c.proposal=m;
-      const [act,pct]=m.args;
-      ui('proposal').textContent='已绑定的灯　'+(act==='read'?'查询状态':act==='off'?'关灯':pct?'开灯并调至 '+pct+'%':'开灯');
+      const [act,pct,label,count]=m.args;
+      ui('proposal').textContent=act==='climate'?(pct==='read'?'温控器　查询温度和模式':'设置目标温度　'+pct+' °C'):(label?label+'　'+count+' 盏　':'已绑定的灯　')+(act==='read'?'查询状态':act==='off'?'关灯':pct?'开灯并调至 '+pct+'%':'开灯');
       light.hidden=false;ui('readback').textContent='请在 45 秒内确认';
       c.expiry=setTimeout(()=>{if(active===c&&c.proposal===m)answer(false)},45000);
     }
     if(m.type==='result'){
       c.proposal=null;light.hidden=true;clearTimeout(c.expiry);
-      ui('readback').textContent=m.verified?'家庭已回读　'+(m.state==='on'?'已开　亮度 '+m.brightness_pct+'%':'已关'):m.error;
+      if(m.verified&&m.device==='climate'){
+        const mode={off:'关闭',cool:'制冷',heat:'制热',auto:'自动'}[m.mode];
+        ui('readback').textContent='室温 '+m.current.toFixed(1)+' °C　'+mode+(m.mode==='off'?'':'　目标 '+(m.lower!=null?m.lower+' 至 ':'')+m.set+' °C');
+        return;
+      }
+      ui('readback').textContent=m.verified?'家庭已回读　'+(m.state==='off'?'已关':(m.state==='on'?'已开':'部分开启')+(m.brightness_pct!=null?'　亮度 '+m.brightness_pct+'%':m.min_pct!=null?'　'+m.min_pct+' 至 '+m.max_pct+'%':'')):m.error;
     }
   }
   async function start(){
     hangup('正在连接');
+    if(route==='cloud'&&!cloudModels.includes(selected))return hangup('云端密钥未配置 请手动选择 Mac 备用');
     ui('words').textContent='';ui('readback').textContent='';
     if(!navigator.mediaDevices?.getUserMedia||!window.AudioContext){status.textContent='请用支持麦克风的浏览器打开';return}
     const c=active={controller:new AbortController(),playing:new Set(),next:0,audio:new AudioContext()};
@@ -343,12 +371,12 @@ const voice=(()=>{
       let r;
       for(let i=0;i<6&&active===c;i++){
         r=await fetch(endpoint,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal:c.controller.signal,
-          headers:{Authorization:'Bearer '+key.value.trim(),'X-Voice-Model':selected}});
+          headers:{Authorization:'Bearer '+key.value.trim(),'X-Voice-Model':selected,'X-Voice-Route':route}});
         if(r.status!==409)break;
         await new Promise(done=>setTimeout(done,260));
       }
       if(active!==c)return;
-      if(!r.ok)return hangup(({401:'请重新登录',409:'已有通话 请稍后重试',503:'Mac 语音服务离线'})[r.status]||'语音服务暂不可用');
+      if(!r.ok)return hangup(({401:'请重新登录',412:'云端密钥未配置',409:'已有通话 请稍后重试',503:'Mac 语音服务离线'})[r.status]||'语音服务暂不可用');
       const {ticket}=await r.json();
       if(active!==c)return;
       const ws=c.socket=new WebSocket('wss://'+location.host+endpoint,['forge-live',ticket]);
@@ -356,8 +384,14 @@ const voice=(()=>{
       ws.onclose=()=>{if(active===c)hangup('连接已断开 请重新开始')};
     }catch(e){if(active===c)hangup(e.name==='NotAllowedError'?'请允许此网页使用麦克风':'连接失败 请检查麦克风和网络')}
   }
+  for(const b of room.querySelectorAll('[data-path]'))b.onclick=()=>{if(b.dataset.path!==route)choose(b.dataset.path)};
   for(const b of room.querySelectorAll('[data-live]'))b.onclick=()=>{
     if(selected===b.dataset.live)return;
+    if(route==='cloud'&&!cloudModels.includes(b.dataset.live)){
+      if(active)hangup();
+      status.textContent='此模型仅在 Mac 备用模式可用';
+      return;
+    }
     selected=b.dataset.live;
     for(const other of room.querySelectorAll('[data-live]'))other.setAttribute('aria-pressed',String(other===b));
     if(active)start();
@@ -367,7 +401,7 @@ const voice=(()=>{
   ui('accept').onclick=()=>answer(true);ui('decline').onclick=()=>answer(false);
   ui('voiceClose').onclick=close;room.oncancel=close;
   window.addEventListener('pagehide',close);
-  return {close};
+  return {close,configure};
 })();
 </script>
 </html>

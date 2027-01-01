@@ -1,3 +1,4 @@
+import {available} from './voice-cloud.mjs';
 import {VoiceRelay,voiceRoute} from './voice-relay.mjs';
 import {archive,backend} from './archive.mjs';
 import html from './chat.html';
@@ -68,7 +69,7 @@ export default {
     const bridge = route === 'GET /connector';
     if (!bridge && !['GET /status','GET /v1/models','POST /v1/archive','POST /v1/chat/completions'].includes(route)) return fail(404);
     if (!await authenticated(request,bridge ? env.BRIDGE_HASH : env.CLIENT_HASH)) return fail(401);
-    if (route === 'GET /v1/models') return reply({object:'list',live:env.LIVE==='on',archive:backend(env),data:[
+    if (route === 'GET /v1/models') return reply({object:'list',live:env.LIVE==='on',cloudVoice:available(env),archive:backend(env),data:[
        {id:MODEL,object:'model',owned_by:'local'},
        ...(cloudEnabled(env)?cloudModels.map(id=>({id,object:'model',owned_by:'cloudflare'})):[])
      ]});
@@ -120,7 +121,7 @@ export default {
 
 // One private connector. No chat history in storage, logs or a background queue.
 export class Relay {
-  constructor(ctx) { this.ctx = ctx; this.voice = new VoiceRelay(ctx); }
+  constructor(ctx,env) { this.ctx = ctx; this.voice = new VoiceRelay(ctx,env); }
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === '/v1/live' || path === '/voice-connector') return this.voice.fetch(request);
