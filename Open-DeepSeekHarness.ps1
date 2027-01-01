@@ -14,7 +14,6 @@ try {
     try { $held = $launch.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (-not $held) {
-        Write-Output 'DeepSeek Harness is already opening. Reusing the first launch.'
         return
     }
     # Keep the status responsive while startup blocks on Strata and Node.

@@ -49,10 +49,24 @@ if ($Stop) {
 # an automatic restart; opening a shortcut must never kill a running chat.
 if (!$Desktop) { & (Join-Path $PSScriptRoot 'Install-DeepSeekShortcut.ps1') }
 if ($owner) { return }
-if (-not $task) {
+if (!$task -or ($task.State -ne 'Running' -and $task.Actions[0].Execute -ne $action.Execute)) {
     $scheduled = New-ScheduledTaskAction -Execute $action.Execute -Argument $action.Arguments -WorkingDirectory (Split-Path -Parent $PSScriptRoot)
+    if ($task) {
+        Set-ScheduledTask -TaskName $name -Action $scheduled | Out-Null
+    } else {
     $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $name -Action $scheduled -Principal $principal -Settings $settings -Description 'OllamaForge-owned DeepSeek Harness Web UI; loopback only, no console' | Out-Null
+        Register-ScheduledTask -TaskName $name -Action $scheduled -Principal $principal -Settings $settings -Description 'OllamaForge-owned DeepSeek Harness Web UI; loopback only, no console' | Out-Null
+    }
 }
-if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName $name }
+if ($task.State -ne 'Running') {
+    Start-ScheduledTask -TaskName $name
+    # A failed GUI host otherwise leaves the launcher's readiness loop waiting
+    # for five minutes for a server that never started.
+    Start-Sleep -Milliseconds 600
+    $current = Get-ScheduledTask -TaskName $name
+    if ($current.State -ne 'Running' -and $current.State -ne 'Queued') {
+        $result = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+        throw "Harness task exited early ($result). Check .runtime\deepseek-harness and background-host.errors.log."
+    }
+}

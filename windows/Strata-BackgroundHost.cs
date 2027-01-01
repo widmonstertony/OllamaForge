@@ -44,6 +44,12 @@ internal static class StrataBackgroundHost
                 throw new ArgumentException("Expected one absolute PowerShell script path.");
             string script = Path.GetFullPath(args[0]);
             string name = Path.GetFileNameWithoutExtension(script);
+            // Older hosts hold exclusive write handles for the lifetime of the
+            // Web server. A checkout using another port needs its own logs.
+            string logs = name == "Run-DeepSeekHarness"
+                ? Path.Combine(Path.GetDirectoryName(script), @".runtime\deepseek-harness")
+                : state;
+            Directory.CreateDirectory(logs);
             job = CreateJobObject(IntPtr.Zero, null);
             ExtendedLimits limits = new ExtendedLimits();
             // Stop the supervisor with this host; detached services it starts
@@ -59,8 +65,8 @@ internal static class StrataBackgroundHost
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
             };
-            using (StreamWriter output = new StreamWriter(new FileStream(Path.Combine(state, name + ".host.stdout.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite)))
-            using (StreamWriter error = new StreamWriter(new FileStream(Path.Combine(state, name + ".host.stderr.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite)))
+            using (StreamWriter output = new StreamWriter(new FileStream(Path.Combine(logs, name + ".host.stdout.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite)))
+            using (StreamWriter error = new StreamWriter(new FileStream(Path.Combine(logs, name + ".host.stderr.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite)))
             using (Process child = new Process { StartInfo = info }) {
                 output.AutoFlush = true; error.AutoFlush = true;
                 child.OutputDataReceived += (sender, e) => { if (e.Data != null) output.WriteLine(e.Data); };
