@@ -147,7 +147,7 @@ test('browser snapshot crypto isolates models and rejects a wrong key or modifie
 });
 
 import {createHmac} from 'node:crypto';
-import {approval,action,parseRequest} from '../src/cloudflare/voice-lamp.mjs';
+import {approval,action,parseRequest,temperature,resolveTarget} from '../src/cloudflare/voice-lamp.mjs';
 import {VoiceRelay} from '../src/cloudflare/voice-relay.mjs';
 
 test('voice disabled by default and bridge credentials are separate',async()=>{
@@ -194,4 +194,75 @@ test('a lamp proposal requires a fresh signature for the exact action and call',
   await Promise.all([gate.answer(fresh),gate.answer(fresh)]);
   assert.equal((await second).verified,true);
   assert.equal(writes,1);
+});
+
+import {available,setup,cloudCall,downsample} from '../src/cloudflare/voice-cloud.mjs';
+const voiceEnv={LIVE:'on',CLOUD_LIVE:'on',GEMINI_API_KEY:'fake-google'};
+test('cloud session starts without a Mac and never selects a missing credential',async()=>{
+  const v=new VoiceRelay({getWebSockets:()=>[]},voiceEnv);
+  const issue=(Model,Route)=>v.fetch(new Request('https://relay/v1/live',{method:'POST',headers:{Model,Route}}));
+  assert.deepEqual(available({...voiceEnv,LIVE:'off'}),[]);
+  assert.equal((await issue('gemini','mac')).status,503);
+  assert.equal((await issue('gpt','cloud')).status,412);
+  assert.equal((await issue('other','cloud')).status,400);
+  assert.equal((await issue('gemini','cloud')).status,200);
+  const packets=[],id=crypto.randomUUID();
+  const phone={readyState:1,deserializeAttachment:()=>({id,role:'phone',route:'cloud'})};
+  const mac={readyState:1,send:()=>assert.fail('audio must stay in the cloud')};
+  v.ctx.getWebSockets=role=>[role==='phone'?phone:mac];
+  v.direct={id,mic:b=>packets.push(b)};
+  v.message(phone,new Uint8Array([1,2]).buffer);
+  assert.equal(packets.length,1);
+});
+test('voice resampling is continuous and unsupported actions are not forwarded',()=>{
+  const all=Int16Array.from({length:303},(_,i)=>i*19);
+  const convert=downsample();
+  const split=[...new Int16Array(convert(all.slice(0,98).buffer)),...new Int16Array(convert(all.slice(98).buffer))];
+  assert.deepEqual(split,[...new Int16Array(downsample()(all.buffer))]);
+  assert.throws(()=>setup('gpt'));
+  assert.deepEqual(available({...voiceEnv,GEMINI_API_KEY:''}),[]);
+});
+test('home targets fail closed on ambiguity and unsupported temperatures',async()=>{
+  const a={label:'客厅灯组',aliases:['顶灯'],ids:['1','2']};
+  const b={label:'卧室灯',aliases:['顶灯'],ids:['3']};
+  assert.equal(resolveTarget([a,b],'顶灯'),undefined);
+  assert.equal(resolveTarget([a,b],'厨房灯'),undefined);
+  assert.equal(resolveTarget([a,b],'客厅的灯组'),a);
+  assert.deepEqual(temperature('read'),['climate','read']);
+  assert.deepEqual(temperature('set',23.5),['climate','23.5']);
+  for(const n of [0,15,21.1,31,Infinity,'22',null])assert.equal(temperature('set',n),undefined);
+  assert.equal(temperature('read',22),undefined);
+  const g=approval('session','test',()=>{},()=>assert.fail());
+  const pending=g.ask(temperature('set',24));
+  g.cancel();
+  assert.ok((await pending).error);
+  assert.ok((await g.ask(temperature('read'))).error);
+});
+test('Gemini cloud voice handshake audio and scoped home requests',async()=>{
+  const model='gemini';
+  const handlers={},sent=[],event=[],audio=[],actions=[];
+
+  const socket={accept(){},close(){},readyState:1,addEventListener:(k,f)=>handlers[k]=f,send:x=>sent.push(JSON.parse(x))};
+  const call=cloudCall({model,env:voiceEnv,notify:x=>event.push(x),audio:b=>audio.push(b),
+    requestLamp:async a=>{actions.push(a);return {verified:true,state:'on',brightness_pct:100}},
+    finish:r=>event.push({error:r}),dial:async(url,{headers})=>{
+      assert.equal(new URL(url).search,'');
+      assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');
+      assert.equal(headers['x-goog-api-key'],'fake-google');
+      return {webSocket:socket};
+    }});
+  try{
+    await new Promise(r=>setImmediate(r));
+    const feed=e=>handlers.message({data:JSON.stringify(e)});
+    await feed({setupComplete:{}});
+    assert.equal(event[0].route,'cloud');
+    call.mic(new ArrayBuffer(960));assert.equal(sent.length,2);
+    const bytes=btoa('ab');
+    await feed({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm',data:bytes}}]}}});
+    const lamp={action:'read',target:'office'};
+    await feed({toolCall:{functionCalls:[{id:'a',name:'lamp',args:lamp},{id:'b',name:'climate',args:{action:'read'}}]}});
+    assert.deepEqual(actions,[lamp,{action:'climate',mode:'read',celsius:undefined}]);assert.equal(audio[0].byteLength,2);
+    assert.match(JSON.stringify(sent.at(-1)),/verified/);
+    assert.doesNotMatch(JSON.stringify({event,sent}),/fake-/);
+  }finally{call.close()}
 });

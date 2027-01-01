@@ -17,9 +17,10 @@ flowchart TD
     A --> Q[Qwen]
     A --> G[GPT OSS]
     Auth -->|Live| V[Voice relay]
-    V <-->|WSS| H[Mac voice adapter]
+    V -->|Direct| Google[Gemini Live]
+    V <-->|Mac voice or home request| H[Mac voice adapter]
     H --> P[GPT Live or Gemini Live]
-    H -->|Owner approval| B[One HomeKit light]
+    H -->|Owner approval| B[Apple Home lights and thermostat]
 ```
 
 The menu starts on your Mac. A sleeping Mac cannot answer. You can optionally enable a second route to Workers AI. Switching models clears the thread and its draft. A failed local request never switches providers.
@@ -195,9 +196,10 @@ flowchart TD
     A --> Q[Qwen]
     A --> G[GPT OSS]
     Auth -->|Live| V[Voice relay]
-    V <-->|WSS| H[Mac voice adapter]
+    V -->|Direct| Google[Gemini Live]
+    V <-->|Mac voice or home request| H[Mac voice adapter]
     H --> P[GPT Live or Gemini Live]
-    H -->|Owner approval| B[One HomeKit light]
+    H -->|Owner approval| B[Apple Home lights and thermostat]
 ```
 
 默认选择本机　如果希望 Mac 休眠时还能聊天　部署时打开云端选项　需要时手动切换　切换会清空当前对话和草稿　本机请求失败不会自动将内容送去云端推理
@@ -369,6 +371,28 @@ npm run cloudflare -- deploy --workers-ai --archive
 
 [中文语音设置](#实时语音)
 
+### Direct calls from Cloudflare
+
+The browser sends audio to your Worker. The live Durable Object opens an authenticated WebSocket to the Gemini Live API. GPT Live stays on the Mac route. Ordinary Gemini calls do not depend on your Mac. Only structured home proposals, approvals and results cross the home bridge. An offline bridge leaves the conversation running. To use your Mac for audio instead, choose the backup route explicitly.
+
+| Provider | Cloud model | Worker secret |
+| --- | --- | --- |
+| [Google](https://ai.google.dev/gemini-api/docs/live-api/get-started-websocket) | `gemini-live-1` | `GEMINI_API_KEY` |
+
+Start with the deployed text Worker. Run the Gemini secret command in the Worker directory and enter the key at the hidden prompt. Never commit credentials or copy a ChatGPT session token. No subscription linkage is required. Keep your existing text and archive flags on every deploy.
+
+```sh
+cd src/cloudflare
+.tools/node_modules/.bin/wrangler secret put GEMINI_API_KEY
+cd ../..
+npm run cloudflare -- build --cloud-live
+npm run cloudflare -- deploy --cloud-live
+```
+
+Select **云端直连** after login. For a smoke test stop the voice connector and ask a short question. Expect spoken audio and a cloud indicator. Restart the connector with your original lamp option and verify the brightness with a signed read. Check that an unconfigured provider returns HTTP 412 without using another route. A connected provider may still reject calls due to billing, model availability or a project restriction. Cloud calls use provider API quota and Cloudflare resources. Disabling direct calls with `--live` does not remove stored secrets. Delete unneeded secrets from the Worker and revoke unused keys at their issuer.
+
+### Mac backup
+
 After the text connector works, install OpenClaw on the same Mac. Check that it includes the OpenAI and Google realtime voice providers. This integration was tested with OpenClaw 2026.11.6 and Node 24. Adapter exports can change between releases.
 
 | Web button | Model on the Mac | Local prerequisite |
@@ -376,7 +400,7 @@ After the text connector works, install OpenClaw on the same Mac. Check that it 
 | GPT Live | `gpt-live-1-codex` | OpenClaw main agent with an eligible ChatGPT OAuth login |
 | Gemini Live | `gemini-live-1` | An eligible Google key in `~/.openclaw/.env` as `GEMINI_API_KEY` |
 
-Run from the repository root. Keep any existing `--workers-ai` or `--archive` flags on both build and deploy. Voice is off unless you add `--live` on each deployment.
+Run from the repository root. Keep any existing `--workers-ai` or `--archive` flags on both build and deploy. Voice is off unless you add `--live` or `--cloud-live` on each deployment.
 
 ```sh
 npm run test:cloudflare
@@ -387,7 +411,7 @@ node src/cloudflare/voice-install.mjs
 
 Sign in on the HTTPS page and choose **实时语音** then select a provider and press **开始通话**. Allow the microphone. Try asking the model to count to ten and interrupt it. Selecting the other provider ends the first call and opens a fresh one. **结束通话** stops capture. Each call lasts up to ten minutes. A reverse proxy must allow the microphone on the document, the same origin WSS connection and both POST and WebSocket upgrade on `/v1/live`. Connect the Mac directly to the Worker.
 
-The Worker exchanges the access code for a single use ticket valid for 15 seconds. A separate Durable Object instance connects one browser to an outbound Mac socket. The Mac sends the audio to the chosen provider. Cloudflare and any TLS terminating proxy can read the traffic. The text archive excludes voice and transcripts. Check provider data policies and charges before calling. Anyone with web access can consume voice quota. No automatic provider fallback or general OpenClaw tool execution is available.
+The Worker exchanges the access code for a single use ticket valid for 15 seconds. In backup mode a separate Durable Object instance connects one browser to the Mac which sends audio to the provider. Cloudflare and any TLS terminating proxy can read the traffic. The text archive excludes voice and transcripts. Check provider data policies and charges before calling. Anyone with web access can consume voice quota. No automatic provider fallback or general OpenClaw tool execution is available.
 
 ### One optional Apple Home light
 
@@ -417,7 +441,37 @@ node src/cloudflare/voice-install.mjs --lamp "$app"
 
 Run the installer without `--lamp` to remove the light binding from the running agent. Run `node src/cloudflare/voice-install.mjs stop` to unload the voice agent for this login. For permanent removal also move `~/Library/LaunchAgents/com.ollamaforge.example-live.plist` out of LaunchAgents and deploy without `--live`. A 503 indicates an offline connector. A 409 indicates an active call. Check `voice-status.json` in the local configuration directory. Keep the Mac awake and rerun the installer after moving OpenClaw or Node.
 
+### Rooms and thermostat
+
+The single light setup above is the default when a helper is supplied. To allow the whole named home, build the same signed helper with the exact home name and inspect its local catalog. Keep this output private. The service ID for single lamp mode is unnecessary with `--home-lights`. Both flags below are optional.
+
+```sh
+open -n -W --stdout "$result" "$app" --args catalog
+node src/cloudflare/voice-install.mjs --lamp "$app" --home-lights --thermostat
+```
+
+Ask for a room and light or group by name. Review the label and number of lights before signing. The service IDs stay on the Mac. Ambiguous targets are rejected. Groups require all members reachable and brightness requires support from every member. Group writes are sequential and may partially complete. Check Home before retrying.
+
+Thermostat mode requires exactly one reachable thermostat in that home. Check the temperature first. Each read and each change requires its own web confirmation. Setpoints use 16 to 30 degrees Celsius in half degree steps during heating or cooling only. Off and automatic modes are read only. The helper never switches modes. Keep the Mac awake and unlocked for home actions. Device names spoken in conversation and confirmed readings may reach the provider.
+
 ## 实时语音
+
+### 云端直连
+
+网页把语音传到 Cloudflare 再由 Worker 直连 Gemini Live　Mac 离线也能通话　家庭查询和控制需要 Mac 在线　GPT Live 始终使用 Mac 上的 OpenClaw　两条路径都不会自动切到另一家模型
+
+先部署文字版　进入 `src/cloudflare`　运行下方命令配置 Gemini　在终端提示时输入密钥　不要使用 ChatGPT 登录凭据　不需要绑定任何订阅福利
+
+```sh
+.tools/node_modules/.bin/wrangler secret put GEMINI_API_KEY
+cd ../..
+npm run cloudflare -- build --cloud-live
+npm run cloudflare -- deploy --cloud-live
+```
+
+原来启用文字云端模型和备份的请保留对应参数　直连会使用所选服务商的 API 额度及 Cloudflare 资源　密钥未配置时只能手动切到 Mac 备用　关闭直连可改用 `--live` 重新部署　不再需要的密钥请另行删除并到服务商撤销
+
+### Mac 备用
 
 先按前文装好文字连接器　在同一台 Mac 安装带有两种实时语音适配器的 OpenClaw
 
@@ -425,7 +479,7 @@ GPT Live 使用主助手已有的 ChatGPT 授权　模型为 `gpt-live-1-codex`
 
 Gemini Live 使用 `gemini-live-1`　将有权限的 Google 密钥保存在本机 `~/.openclaw/.env` 的 `GEMINI_API_KEY` 中
 
-在仓库根目录运行下面的命令　原来启用了云端文字或备份就保留对应参数　每次发布都要保留 `--live`
+在仓库根目录运行下面的命令　原来启用了云端文字或备份就保留对应参数　只用 Mac 可选 `--live`　保留直连请改用 `--cloud-live`
 
 ```sh
 npm run test:cloudflare
@@ -436,7 +490,7 @@ node src/cloudflare/voice-install.mjs
 
 登录网页后点 **实时语音**　选择模型后点 **开始通话**　允许麦克风　可以让它从一数到十再中途打断　切换模型会结束原通话并开始新通话　每次最长十分钟　点 **结束通话** 停止收音
 
-两种语音都需要 Mac 在线　声音经过 Cloudflare 和 Mac 发给所选服务商　中转服务可以读取内容　语音和字幕不进入文字备份　语音服务另计额度　不会自动切换服务商
+备用模式需要 Mac 在线　声音经过 Cloudflare 和 Mac 发给所选服务商　中转服务可以读取内容　语音和字幕不进入文字备份　语音服务另计额度　不会自动切换服务商
 
 ### 只绑定一盏灯
 
@@ -446,4 +500,17 @@ node src/cloudflare/voice-install.mjs
 
 从访问码所在目录单独取出 `lamp-access.txt`　只粘贴到网页灯控框　先问灯的亮度　核对请求后点 **确认本次**　每次授权只对应当前通话的一次操作　四十五秒失效　挂断后清空密钥　以 **家庭已回读** 为准　回读失败时请先查看家庭应用再决定是否重试
 
-网页显示服务离线时检查配置目录的 `voice-status.json`　更换 Node 或 OpenClaw 安装位置后需要重新执行安装命令　去掉 `--lamp` 重装可关闭灯控　去掉 `--live` 重新发布可关闭语音入口
+网页显示服务离线时检查配置目录的 `voice-status.json`　更换 Node 或 OpenClaw 安装位置后需要重新执行安装命令　去掉 `--lamp` 重装可关闭灯控　去掉 `--live` 和 `--cloud-live` 重新发布可关闭语音入口
+
+### 全屋灯光和温控器
+
+默认只允许绑定的单灯　启用全屋灯光时在本机绑定文件填入家庭全名并重新编译　无需填写单灯编号　沿用上方编译步骤中的变量　只在本机查看清单
+
+```sh
+open -n -W --stdout "$result" "$app" --args catalog
+node src/cloudflare/voice-install.mjs --lamp "$app" --home-lights --thermostat
+```
+
+两个选项可分别移除　房间和灯组按名称匹配　先问亮度再核对网页上的名称和灯数　名称有歧义时拒绝执行　灯组逐盏执行　部分失败请先查看家庭应用　调光要求所有成员均支持亮度
+
+温控器需要家庭中只有一台且在线　查询和调温都要逐次确认　只在制冷或制热模式可设置摄氏十六到三十度　步长半度　关闭和自动模式只读　不会主动切换模式　家庭操作需要 Mac 已解锁　语音中说出的设备名和回读结果会传给语音模型

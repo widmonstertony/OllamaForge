@@ -17,7 +17,7 @@ Open the page on your phone and unlock the model menu with your own access code.
 | Local Mac | Durable Object and an outbound WebSocket to Ollama or OllamaForge | An awake Mac with a local model |
 | Workers AI | Direct AI binding to Qwen or GPT OSS | Deploy with `--workers-ai` and select a hosted model |
 
-[Set up GPT Live and Gemini Live](src/cloudflare/README.md#live-voice) to switch voice providers in the browser. Both use your Mac and the selected cloud service. An optional Apple Home adapter accepts one light and requires a separate signed confirmation for each action.
+[Set up GPT Live and Gemini Live](src/cloudflare/README.md#live-voice) for voice in the browser. Cloudflare connects directly to Gemini Live even when the Mac is offline. GPT Live and optional Gemini backup use OpenClaw on the Mac. Enable Apple Home lights and thermostat separately with confirmation for each request.
 
 Switching text models clears the page conversation. A local failure never forwards a question to hosted inference. Cloudflare can read relayed text on either route. Manual encrypted backups to D1 or R2 are off by default. The chat has no access to OpenClaw tools or inboxes.
 
