@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 // Only these npm-owned paths are exchanged. In particular, never move DSH_HOME
 // or copy a user's sessions, attachments and credentials into the installer.
 const packages = ['node_modules', 'package.json', 'package-lock.json'];
-const settings = ['connection.json', 'ollamaforge.patch.yml', 'web-guard.patch.yml',
+const settings = ['connection.json', 'desktop.ready', 'ollamaforge.patch.yml', 'web-guard.patch.yml',
   'headless-guard.patch.yml', 'home/profiles/web/cordis.patch.yml'];
 
 function matches(directory, dependencies) {

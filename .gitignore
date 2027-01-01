@@ -205,6 +205,8 @@ docs/*
 !windows/Setup-Strata.ps1
 !windows/Start-CodexOllama.ps1
 !windows/Start-DeepSeekHarness.ps1
+!windows/DeepSeek-LaunchStatus.ps1
+!windows/Deploy-DeepSeekDesktop.ps1
 !windows/Start-Qwen4Compact.ps1
 !windows/Start-StrataAssistants.ps1
 !windows/Stop-CodexOllama.ps1

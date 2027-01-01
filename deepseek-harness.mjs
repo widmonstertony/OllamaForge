@@ -406,6 +406,58 @@ export function withoutTurnOverlay(rows) {
   return kept.length === rows.length ? rows : kept;
 }
 
+function harnessSourceHash() {
+  return createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-stall.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-compaction.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-migrate-session.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-wechat-mcp.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-cold-view.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-turn-resume.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'package.json')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'index.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'wechat-inbox.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'client.js')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-loop-breaker.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
+}
+
+// A desktop click may bypass npm and the four --dump-config processes only
+// when this exact checkout, runtime and composed profiles have passed setup.
+function desktopFingerprint(runtime) {
+  const hash = createHash('sha256').update(runtime).update(process.version).update(harnessSourceHash());
+  const files = ['connection.json', 'ollamaforge.patch.yml', 'web-guard.patch.yml', 'headless-guard.patch.yml',
+    'package.json', 'node_modules/@deepseek-ai/dsh/lib/bin.js',
+    ...[...DSH_PACKAGES, 'undici'].map(name => 'node_modules/' + name + '/package.json')];
+  for (const name of ['home/profiles/web/cordis.patch.yml', 'home/profiles/headless/cordis.patch.yml']) {
+    if (fs.existsSync(path.join(runtime, name))) files.push(name);
+  }
+  for (const name of files) {
+    const data = fs.readFileSync(path.join(runtime, name));
+    hash.update(name).update(String(data.length)).update(':').update(data);
+  }
+  return hash.digest('hex');
+}
+
+export function canReuseDesktop(runtime = RUNTIME) {
+  try {
+    if (['.installing', 'migration-request.json'].some(name => fs.existsSync(path.join(runtime, name)))) return false;
+    const config = JSON.parse(fs.readFileSync(path.join(runtime, 'connection.json')));
+    if (!fs.statSync(config.workspace).isDirectory() || config.additionalModels?.length) return false;
+    if (!isCompact(config.baseURL, config.model) && !(config.baseURL === 'http://127.0.0.1:8080/v1'
+        && config.model === 'qwen3.8-flash-next-iq3_s')) return false;
+    return fs.readFileSync(path.join(runtime, 'desktop.ready'), 'utf8') === desktopFingerprint(runtime);
+  } catch { return false; }
+}
+
 export async function connectHarness(options) {
   const connection = await discoverConnection(options);
   if (options['default-model']) connection.defaultModel = options['default-model'];
@@ -427,27 +479,7 @@ export async function connectHarness(options) {
   const patch = JSON.stringify(await buildLaunchPatch(connection), null, 2) + '\n';
   if (JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers[FLASH48_PROVIDER])
     connection.flash48 = FLASH48_MODEL;
-  const sourceHash = createHash('sha256').update(fs.readFileSync(fileURLToPath(import.meta.url)))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-native-provider.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-stall.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-compaction.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-migrate-session.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-workspace.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-local-tools.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-wechat-mcp.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-cold-view.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-turn-resume.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-restart-guard.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'package.json')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'index.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'wechat-inbox.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-progress', 'client.js')))
-    .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-loop-breaker.mjs')))
-    .update(fs.readFileSync(path.join(ROOT, 'deepseek-repeat-guard.mjs'))).digest('hex');
+  const sourceHash = harnessSourceHash();
   const inferenceURL = JSON.parse(patch).find(row => row.id === 'llm-pi-ai').config.providers[PRIMARY_LOCAL_PROVIDER].baseURL;
   const settings = JSON.stringify({ ...connection, inferenceURL, port: options.port, workspace, sourceHash }, null, 2) + '\n';
   const dependencies = [...DSH_PACKAGES.map(name => [name, DSH_VERSION]), ['undici', UNDICI_VERSION]];
@@ -458,6 +490,11 @@ export async function connectHarness(options) {
       if (!upgraded && fs.existsSync(SETTINGS) && (fs.readFileSync(SETTINGS, 'utf8') !== settings ||
           !fs.existsSync(PATCH) || fs.readFileSync(PATCH, 'utf8') !== patch)) await stop();
       writeHarnessProfiles(patch, settings, workspace);
+      if (process.platform === 'win32') {
+        const receipt = path.join(RUNTIME, 'desktop.ready');
+        if (fs.existsSync(path.join(RUNTIME, 'migration-request.json'))) fs.rmSync(receipt, { force: true });
+        else fs.writeFileSync(receipt, desktopFingerprint(RUNTIME));
+      }
     },
   });
   const active = connection.additionalModels?.find(entry => entry.model === connection.defaultModel) ?? connection;
@@ -593,6 +630,10 @@ export async function launchHarness(options, { recovering = false } = {}) {
     } finally { fs.closeSync(stdout); fs.closeSync(stderr); }
     }
   }
+  return waitForHarness(options);
+}
+
+export async function waitForHarness(options) {
   const url = `http://127.0.0.1:${options.port}`;
   // A cold Windows plugin/runtime load can exceed 40s. Keep the hidden
   // launcher alive until authenticated readiness, with a bounded five minutes.

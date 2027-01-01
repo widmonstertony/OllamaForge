@@ -16,6 +16,7 @@
     "repair:thread": "node src/codex/repair-codex-thread.mjs",
     "test:thread-recovery": "node tests/test-repair-codex-thread.mjs",
     "connect:deepseek": "node deepseek-harness.mjs connect",
+    "deploy:deepseek": "powershell -NoProfile -ExecutionPolicy Bypass -File windows/Deploy-DeepSeekDesktop.ps1",
     "deploy:qwen4-deepseek": "powershell -NoProfile -ExecutionPolicy Bypass -File windows/Connect-DeepSeekQwen4.ps1 -Install",
     "install:deepseek-shortcut": "node deepseek-harness.mjs shortcut",
     "test:deepseek-shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/test-deepseek-shortcut.ps1",

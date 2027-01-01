@@ -1,20 +1,15 @@
 [CmdletBinding()]
-param([switch]$Stop)
+param([switch]$Stop, [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Strata-WindowsRuntime.ps1')
-$runner = Join-Path (Split-Path -Parent $PSScriptRoot) 'Run-DeepSeekHarness.ps1'
-$action = Get-OllamaForgeBackgroundAction $runner
-$name = 'OllamaForgeDeepSeekHarness'
-$task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-if ($task -and -not (Test-OllamaForgeBackgroundTask $task $runner $action)) { throw 'This Harness task belongs to another checkout. Refusing to replace it.' }
 $connectionFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.runtime\deepseek-harness\connection.json'
-$connection = Get-Content -LiteralPath $connectionFile -Raw | ConvertFrom-Json
+$connection = Get-Content -LiteralPath $connectionFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $bin = Join-Path (Split-Path -Parent $PSScriptRoot) '.runtime\deepseek-harness\node_modules\@deepseek-ai\dsh\lib\bin.js'
 function Get-OwnedHarnessListener {
     $listener = Get-NetTCPConnection -LocalPort $connection.port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return $null }
     $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)"
-    if ($owner.Name -ne 'node.exe' -or $owner.CommandLine -notlike "*$bin* web *") { throw 'Harness port belongs to another application. Select a different --port.' }
+    if ($owner.Name -ne 'node.exe' -or !$owner.CommandLine -or $owner.CommandLine.IndexOf($bin, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or $owner.CommandLine -notmatch ' web ') { throw 'Harness port belongs to another application. Select a different --port.' }
     return $owner
 }
 function Stop-OwnedHarnessListener($Owner) {
@@ -30,6 +25,18 @@ function Stop-OwnedHarnessListener($Owner) {
     if ($parent.Name -eq 'node.exe' -and $parent.CommandLine -like "*$wrapper* serve*") { Stop-Process -Id $parent.ProcessId -ErrorAction SilentlyContinue }
 }
 $owner = Get-OwnedHarnessListener
+if ($Desktop -and !$Stop -and $owner) { return }
+$runner = Join-Path (Split-Path -Parent $PSScriptRoot) 'Run-DeepSeekHarness.ps1'
+$action = Get-OllamaForgeBackgroundAction $runner
+$name = 'OllamaForgeDeepSeekHarness'
+$task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+if ($connection.port -ne 3080 -and (!$task -or !(Test-OllamaForgeBackgroundTask $task $runner $action))) {
+    # A second checkout on an explicit alternate port must not take over the
+    # default task. Keep an existing checkout's legacy task when it owns it.
+    $name += '-' + [int]$connection.port
+    $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+}
+if ($task -and -not (Test-OllamaForgeBackgroundTask $task $runner $action)) { throw 'This Harness task belongs to another checkout. Refusing to replace it.' }
 if ($Stop) {
     if ($task) { Stop-ScheduledTask -TaskName $name }
     Stop-OwnedHarnessListener $owner
@@ -37,7 +44,7 @@ if ($Stop) {
 }
 # Existing owned listeners are reused. Only the JS idle-restart guard may reserve
 # an automatic restart; opening a shortcut must never kill a running chat.
-& (Join-Path $PSScriptRoot 'Install-DeepSeekShortcut.ps1')
+if (!$Desktop) { & (Join-Path $PSScriptRoot 'Install-DeepSeekShortcut.ps1') }
 if ($owner) { return }
 if (-not $task) {
     $scheduled = New-ScheduledTaskAction -Execute $action.Execute -Argument $action.Arguments -WorkingDirectory (Split-Path -Parent $PSScriptRoot)
