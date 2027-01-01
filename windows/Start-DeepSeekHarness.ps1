@@ -6,6 +6,9 @@ $connectionFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.runtime\deepsee
 $connection = Get-Content -LiteralPath $connectionFile -Raw -Encoding UTF8 | ConvertFrom-Json
 $bin = Join-Path (Split-Path -Parent $PSScriptRoot) '.runtime\deepseek-harness\node_modules\@deepseek-ai\dsh\lib\bin.js'
 function Get-OwnedHarnessListener {
+    # Avoid loading the full NetTCPIP CIM provider when no listener exists.
+    $tcp = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    if ($tcp.GetActiveTcpListeners().Port -notcontains [int]$connection.port) { return $null }
     $listener = Get-NetTCPConnection -LocalPort $connection.port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return $null }
     $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)"

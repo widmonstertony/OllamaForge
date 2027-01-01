@@ -1,6 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
+// Windows indexing and virus scans can hold a freshly written tree briefly.
+// Keep the installation lock while retrying both the swap and its rollback.
+async function rename(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await fs.promises.rename(from, to); }
+    catch (error) {
+      if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 6) throw error;
+      await delay(50 * 2 ** attempt);
+    }
+  }
+}
 
 // Only these npm-owned paths are exchanged. In particular, never move DSH_HOME
 // or copy a user's sessions, attachments and credentials into the installer.
@@ -41,9 +54,9 @@ export async function installHarness(runtime, dependencies, { install, stop, con
     // A chat can start during the download. Reserve a restart only now.
     if (fs.existsSync(path.join(runtime, 'connection.json'))) await stop();
     const undo = [];
-    const move = (from, to) => {
-      fs.renameSync(from, to);
-      undo.push(() => fs.renameSync(to, from));
+    const move = async (from, to) => {
+      await rename(from, to);
+      undo.push(() => rename(to, from));
     };
     try {
       for (const name of settings) {
@@ -59,15 +72,15 @@ export async function installHarness(runtime, dependencies, { install, stop, con
       }
       for (const name of packages) {
         const file = path.join(runtime, name);
-        if (fs.existsSync(file)) move(file, path.join(previous, name));
-        move(path.join(stage, name), file);
+        if (fs.existsSync(file)) await move(file, path.join(previous, name));
+        await move(path.join(stage, name), file);
       }
       // Keep the original release until both Web and headless profiles compose.
       return await configure(true);
     } catch (error) {
       const failures = [];
       for (const restore of undo.reverse()) {
-        try { restore(); } catch (failure) { failures.push(failure); }
+        try { await restore(); } catch (failure) { failures.push(failure); }
       }
       if (failures.length) {
         keepBackup = true;
@@ -82,7 +95,7 @@ export async function installHarness(runtime, dependencies, { install, stop, con
       if (!fs.existsSync(stage)) fs.rmdirSync(work);
       else {
         const retired = path.join(runtime, '.retired-' + randomUUID());
-        fs.renameSync(work, retired);
+        await rename(work, retired);
         try { fs.rmSync(retired, { recursive: true, force: true, maxRetries: 4 }); }
         catch (error) { console.warn(`Could not remove retired Harness files at ${retired}: ${error.message}`); }
       }

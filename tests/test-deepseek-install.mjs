@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { installHarness } from '../src/harness/deepseek-install.mjs';
-import { DSH_PACKAGES, DSH_VERSION, buildHarnessPatch, resolveHarnessOptions } from '../deepseek-harness.mjs';
+import { DSH_PACKAGES, DSH_VERSION, buildHarnessPatch, resolveHarnessOptions, desktopFingerprint, canReuseDesktop } from '../deepseek-harness.mjs';
 import { selectTools } from '../deepseek-strata-tools.mjs';
 
 const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh upgrade-'));
@@ -24,6 +24,7 @@ function install(dir, deps) {
 const saved = { baseURL: 'http://127.0.0.1:8080/v1', model: 'qwen3.8-flash-next-iq3_s', contextWindow: 131072,
   api: 'openai-completions', workspace: path.join(os.tmpdir(), '原项目'), port: 38296 };
 const files = {
+  'desktop.ready': 'old receipt',
   'connection.json': JSON.stringify(saved),
   'home/sessions/project/old/session.v4.jsonl.zstd': 'old conversation',
   'home/attachments/original.png': 'original attachment',
@@ -48,7 +49,7 @@ try {
     [{ stop: () => { throw new Error('busy'); } }, /busy/],
     [{ configure() {
       assert.equal(version(), DSH_VERSION);
-      for (const name of Object.keys(files).filter(n => n.endsWith('.yml') || n === 'connection.json')) put(runtime, name, 'partial');
+      for (const name of Object.keys(files).filter(n => n.endsWith('.yml') || n === 'connection.json' || n === 'desktop.ready')) put(runtime, name, 'partial');
       throw new Error('invalid profile');
     } }, /invalid profile/],
   ]) {
@@ -75,7 +76,24 @@ try {
   preserved();
   assert.equal(fs.existsSync(path.join(runtime, '.installing')), false);
   assert.equal(fs.readdirSync(runtime).some(name => name.startsWith('.retired-')), false);
+  put(runtime, 'connection.json', JSON.stringify({ ...saved, workspace: os.tmpdir() }));
+  put(runtime, 'node_modules/undici/package.json', '{"version":"8.14.1"}');
+  assert.equal(canReuseDesktop(runtime), false);
+  put(runtime, 'desktop.ready', desktopFingerprint(runtime));
+  for (const file of ['connection.json', 'web-guard.patch.yml', 'headless-guard.patch.yml', 'ollamaforge.patch.yml',
+    'home/profiles/web/cordis.patch.yml', 'node_modules/undici/package.json', 'node_modules/@deepseek-ai/dsh/lib/bin.js']) {
+    const before = read(file);
+    put(runtime, file, before + ' ');
+    assert.equal(canReuseDesktop(runtime), false, file);
+    put(runtime, file, before);
+  }
+  for (const file of ['.installing', 'migration-request.json']) {
+    put(runtime, file, 'busy');
+    assert.equal(canReuseDesktop(runtime), false, file);
+    fs.unlinkSync(path.join(runtime, file));
+  }
+  assert.equal(canReuseDesktop(runtime), true);
   console.log('PASS: clean Harness install, offline/incomplete/busy protection, rollback, upgrade, tools and idempotent relaunch.');
 } finally {
-  fs.rmSync(runtime, { force: true, recursive: true });
+  fs.rmSync(runtime, { force: true, recursive: true, maxRetries: 4 });
 }

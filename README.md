@@ -487,6 +487,8 @@ npm run launch:deepseek
 
 For a new Windows installation of Qwen3.8 Flash Next IQ3_S 128K, run `npm run deploy:strata-abliterated`. This sets up the hardware-specific Strata preset, a 300-second idle timeout and the **DeepSeek + Strata** shortcut. Unloading completes on the next timer check. A Harness-only upgrade keeps existing Strata settings. Install Chrome on the target machine and verify GitHub CLI login with `gh auth status`.
 
+With a running local Strata or Ollama endpoint, run `npm run deploy:deepseek` after pulling to install or update Harness and its Windows shortcut without downloading weights. Double-click **DeepSeek + Strata** or press **Ctrl+Alt+D**. Click the startup panel to hide it. Verified single-model Strata deployments start Web and model services in parallel. Changed source, dependency manifests or profiles trigger setup checks again. If Chrome reports a busy profile, the shortcut opens the same local service in a separate Chrome profile without copying browser logins or extensions.
+
 Both commands pin Harness and the desktop and Chrome plugins to **0.4.0-rc.1**. The installer stages and verifies the packages before checking for active Web tasks. If busy, retry after the task finishes. Failed profile validation rolls back the packages and configuration. Conversations, attachments, workspace selection and language preferences stay local to `.runtime/deepseek-harness`. A fresh clone does not transfer another computer's history or credentials.
 
 If you already configured multiple local models, use

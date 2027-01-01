@@ -432,7 +432,7 @@ function harnessSourceHash() {
 
 // A desktop click may bypass npm and the four --dump-config processes only
 // when this exact checkout, runtime and composed profiles have passed setup.
-function desktopFingerprint(runtime) {
+export function desktopFingerprint(runtime) {
   const hash = createHash('sha256').update(runtime).update(process.version).update(harnessSourceHash());
   const files = ['connection.json', 'ollamaforge.patch.yml', 'web-guard.patch.yml', 'headless-guard.patch.yml',
     'package.json', 'node_modules/@deepseek-ai/dsh/lib/bin.js',

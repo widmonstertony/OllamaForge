@@ -61,16 +61,17 @@ try {
         }
     }
     $status.Phase = 'web'
-    if ($reuse) {
-        Write-Output ("Model service ready at {0:N1}s" -f $status.Clock.Elapsed.TotalSeconds)
-        & $node --input-type=module -e "import { waitForHarness } from './deepseek-harness.mjs'; await waitForHarness({port:Number(process.argv[1]),noOpen:true});" ([string]$saved.port)
-    } else {
-        & $node (Join-Path $PSScriptRoot 'deepseek-harness.mjs') launch --no-open
+    if (!$reuse) {
+        & $node (Join-Path $PSScriptRoot 'deepseek-harness.mjs') connect
+        if ($LASTEXITCODE -ne 0) { throw 'DeepSeek Harness could not verify the installation.' }
+        & (Join-Path $PSScriptRoot 'windows\Start-DeepSeekHarness.ps1') -Desktop
     }
+    Write-Output ("Model service ready at {0:N1}s" -f $status.Clock.Elapsed.TotalSeconds)
+    $port = [int](Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json).port
+    & $node --input-type=module -e "import { waitForHarness } from './deepseek-harness.mjs'; await waitForHarness({port:Number(process.argv[1]),noOpen:true});" ([string]$port)
     if ($LASTEXITCODE -ne 0) { throw 'DeepSeek Harness could not start. See the launcher log for details.' }
     # Only the console should be hidden. Ask the Windows shell to display the
     # authenticated page normally even if the default browser is minimized.
-    $port = [int](Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json).port
     $entry = & $node --input-type=module -e "import { getHarnessWebURL } from './deepseek-harness.mjs'; console.log(getHarnessWebURL(Number(process.argv[1])));" ([string]$port)
     if ($LASTEXITCODE -ne 0 -or $entry -isnot [string] -or $entry -cnotmatch "^http://127\.0\.0\.1:$port/\?token=[A-Za-z0-9_-]+$") {
         throw 'Could not verify the local Harness sign-in address.'
