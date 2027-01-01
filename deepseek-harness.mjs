@@ -1,3 +1,4 @@
+import { isDualStrata } from './deepseek-dual-strata.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -144,11 +145,15 @@ export async function discoverConnection(options, read = json) {
         }
       }
       const model = (endpoint === baseURL ? byId : alternateModels).get(extra.model);
-      if (!model) throw new Error('Extra model is not listed by this endpoint.');
+      if (isCompact(endpoint, extra.model)) {
+        const health = await read(new URL('/health', endpoint).href);
+        if (health.service !== 'strata' || health.model !== extra.model || health.max_context !== extra.contextWindow
+            || (!model && health.loaded !== false)) throw new Error('Unexpected Compact model or context on port 8084.');
+      } else if (!model) throw new Error('Extra model is not listed by this endpoint.');
       if (seen.has(extra.model)) throw new Error('Extra model must differ from the default model and other extra models.');
       if (!Number.isInteger(extra.contextWindow) || extra.contextWindow < 4096) throw new Error('Context must be an integer >=4096.');
       seen.add(extra.model);
-      validatedModels.push({ model: extra.model, contextWindow: extra.contextWindow, ...inputCapability(model),
+      validatedModels.push({ model: extra.model, contextWindow: extra.contextWindow, ...(isCompact(endpoint, extra.model) ? { images: false } : inputCapability(model)),
         ...(endpoint !== baseURL ? { baseURL: endpoint } : {}) });
     }
     // Ordinary reconnects resolve to an explicit saved endpoint. Revalidate the
@@ -178,6 +183,9 @@ export async function discoverConnection(options, read = json) {
 }
 
 function harnessModelName(model) {
+  if (isCompact(model.baseURL, model.model)) return '千问 4 Compact Abliterated · 128K · 高速';
+  if (model.model === 'qwen3.8-flash-next-iq3_s' && model.baseURL === 'http://127.0.0.1:8080/v1')
+    return '千问 3.8 Flash Next IQ3_S · 128K';
   const id = model.model.replace(/:latest$/, '');
   const details = model.modelDetails ?? {};
   let title = id;
@@ -418,6 +426,7 @@ function harnessSourceHash() {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-qwen4-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'deepseek-dual-strata.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-cold-view.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-turn-resume.mjs')))
@@ -451,7 +460,7 @@ export function canReuseDesktop(runtime = RUNTIME) {
   try {
     if (['.installing', 'migration-request.json'].some(name => fs.existsSync(path.join(runtime, name)))) return false;
     const config = JSON.parse(fs.readFileSync(path.join(runtime, 'connection.json')));
-    if (!fs.statSync(config.workspace).isDirectory() || config.additionalModels?.length) return false;
+    if (!fs.statSync(config.workspace).isDirectory() || (config.additionalModels?.length && !isDualStrata(config))) return false;
     if (!isCompact(config.baseURL, config.model) && !(config.baseURL === 'http://127.0.0.1:8080/v1'
         && config.model === 'qwen3.8-flash-next-iq3_s')) return false;
     return fs.readFileSync(path.join(runtime, 'desktop.ready'), 'utf8') === desktopFingerprint(runtime);

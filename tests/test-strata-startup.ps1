@@ -40,6 +40,7 @@ try {
         @{Name='existing-home'; State='home'; ServiceOnly=$false; Fail=$false; Expected='install,connect,shortcut'},
         @{Name='existing-patch'; State='ollamaforge.patch.yml'; ServiceOnly=$false; Fail=$false; Expected='install,connect,shortcut'},
         @{Name='service-only'; State=''; ServiceOnly=$true; Fail=$false; Expected='install'},
+        @{Name='dual'; State='home'; ServiceOnly=$false; Dual=$true; Fail=$false; Expected='install,dual'},
         @{Name='denied'; State=''; ServiceOnly=$false; Fail=$true; Expected='acl'}
     )) {
         $deployRoot = New-Item -ItemType Directory (Join-Path $testRoot ('Compact deploy ' + $case.Name))
@@ -57,7 +58,10 @@ try {
 function Resolve-OllamaForgeNode { Join-Path $PSScriptRoot 'Test-Node.ps1' }
 function Read-StrataHardwareProfile { @{} }
 function Resolve-OllamaForgeOllama { throw 'Reached Strata prerequisites' }
-function Invoke-RestMethod { param($Uri,$TimeoutSec) @{service='strata';model='qwen4-35b-a3b-compact';max_context=131072} }
+function Invoke-RestMethod { param($Uri,$TimeoutSec)
+    $model = if ($Uri -match ':8080/') { 'qwen3.8-flash-next-iq3_s' } else { 'qwen4-35b-a3b-compact' }
+    @{service='strata';model=$model;max_context=131072}
+}
 '@ | Set-Content (Join-Path $deployFixture.FullName 'Strata-WindowsRuntime.ps1')
         @'
 param([string]$Path,[switch]$Apply,[string]$BackupDirectory)
@@ -72,12 +76,21 @@ param([switch]$Install,[switch]$InstallOnly)
 if (-not ($Install -and $InstallOnly)) { throw 'Unexpected model installer mode' }
 Add-Content (Join-Path $PSScriptRoot 'events.txt') 'install'
 '@ | Set-Content (Join-Path $deployFixture.FullName 'Start-Qwen4Compact.ps1')
-        'Add-Content (Join-Path $PSScriptRoot "events.txt") "connect"; $global:LASTEXITCODE = 0' |
-            Set-Content (Join-Path $deployFixture.FullName 'Test-Node.ps1')
+        @'
+$event = 'connect'
+if ($args -contains '--extra-model') {
+    if (($args[1..($args.Count-1)] -join ' ') -ne 'launch --no-open --base-url http://127.0.0.1:8080/v1 --model qwen3.8-flash-next-iq3_s --context 131072 --extra-base-url http://127.0.0.1:8084/v1 --extra-model qwen4-35b-a3b-compact --extra-context 131072 --api openai-completions') {
+        throw 'Unexpected dual endpoint or default model'
+    }
+    $event = 'dual'
+}
+Add-Content (Join-Path $PSScriptRoot 'events.txt') $event
+$global:LASTEXITCODE = 0
+'@ | Set-Content (Join-Path $deployFixture.FullName 'Test-Node.ps1')
         'Add-Content (Join-Path $PSScriptRoot "events.txt") "shortcut"' |
             Set-Content (Join-Path $deployFixture.FullName 'Install-DeepSeekShortcut.ps1')
         $failed = $false
-        try { & (Join-Path $deployFixture.FullName 'Connect-DeepSeekQwen4.ps1') -Install -EnsureServiceOnly:$case.ServiceOnly }
+        try { & (Join-Path $deployFixture.FullName 'Connect-DeepSeekQwen4.ps1') -Install -EnsureServiceOnly:$case.ServiceOnly -Dual:([bool]$case.Dual) }
         catch { $failed = $true; if (-not $case.Fail -or $_.Exception.Message -ne 'Simulated access denied') { throw } }
         $events = (Get-Content (Join-Path $deployFixture.FullName 'events.txt')) -join ','
         if ($failed -ne $case.Fail -or $events -ne $case.Expected) { throw "Unexpected Compact deploy flow for $($case.Name): $events" }

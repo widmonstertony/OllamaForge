@@ -72,6 +72,9 @@ if ($unloads -ne 2) { throw 'Unexpected calls after game exit.' }
     Add-Content $helper 'function Get-RunningGame { if ($scenario.play) { return "test game" } }'
     Set-Content (Join-Path $windows.FullName 'Setup-Strata.ps1') 'param([switch]$RuntimeOnly) if ($RuntimeOnly) { $scenario.starts++; $scenario.server=$true; $scenario.loaded=$true }'
     $scenario = @{starts=0; unloads=0; loads=0; server=$false; loaded=$false; play=$false}
+    New-Item -ItemType File -Force (Join-Path $fixture.FullName '.runtime\qwen4-compact\main-args.json') | Out-Null
+    $scenario.fast = $true
+    $scenario.pending = 1
     function Start-Transcript {}
     function Stop-Transcript {}
     function Start-Sleep { throw 'tick complete' }
@@ -91,6 +94,11 @@ if ($unloads -ne 2) { throw 'Unexpected calls after game exit.' }
                 $scenario.unloads++; $scenario.loaded=$false
                 return @{status='unloaded'}
             }
+            'http://127.0.0.1:8084/health' {
+                return @{service='strata';model='qwen4-35b-a3b-compact';max_context=131072;loaded=$scenario.fast}
+            }
+            'http://127.0.0.1:8084/metrics' { return @{live=@{state='idle';queued=$scenario.pending}} }
+            'http://127.0.0.1:8084/v1/unload?wait=0' { $scenario.fast=$false; return @{status='unloaded'} }
             default { $scenario.loads++; throw "Unexpected HTTP $Uri" }
         }
     }
@@ -106,6 +114,10 @@ if ($unloads -ne 2) { throw 'Unexpected calls after game exit.' }
         if (!$scenario.loaded -or $scenario.starts -ne 1) { throw 'Explicit local launch failed.' }
         $scenario.play=$true
         Invoke-WatcherTick
+        if (!$scenario.fast) { throw 'Compact had a queued request.' }
+        $scenario.pending=0
+        Invoke-WatcherTick
+        if ($scenario.fast) { throw 'Compact stayed loaded during gaming.' }
         $scenario.play=$false
         Invoke-WatcherTick
         $scenario.server=$false

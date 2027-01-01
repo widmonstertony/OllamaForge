@@ -26,7 +26,13 @@ def prepare(source, cache):
 
     # Only gate the monitor, not VRAM admission, inference or the unload timer.
     # The service state check must not wake the GPU itself.
-    for marker in ("self.status_lock = threading.Lock()", "self.fifo = threading.Lock()",
+    # Newer Control uses a fair queue with the same locked() probe.
+    if "self.fifo = threading.Lock()" not in server:
+        fifo = source / "serve/fifo_lock.py"
+        if ("self.fifo = FifoLock()" not in server or "from serve.fifo_lock import FifoLock" not in server
+                or not fifo.is_file() or "def locked(self)" not in fifo.read_text(encoding="utf-8")):
+            raise ValueError("unrecognized Strata request lock")
+    for marker in ("self.status_lock = threading.Lock()",
                    "self.live_reqs", "self.last_request_at"):
         if marker not in server:
             raise ValueError("unrecognized Strata request state")

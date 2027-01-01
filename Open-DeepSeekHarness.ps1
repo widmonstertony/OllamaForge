@@ -50,6 +50,9 @@ try {
         if ($saved.baseURL -eq 'http://127.0.0.1:8084/v1' -and $saved.model -eq 'qwen4-35b-a3b-compact') {
             & (Join-Path $PSScriptRoot 'windows\Connect-DeepSeekQwen4.ps1') -EnsureServiceOnly
         } elseif ($saved.baseURL -eq 'http://127.0.0.1:8080/v1') {
+            if ($saved.additionalModels | Where-Object { $_.baseURL -eq 'http://127.0.0.1:8084/v1' -and $_.model -eq 'qwen4-35b-a3b-compact' }) {
+                & (Join-Path $PSScriptRoot 'windows\Connect-DeepSeekQwen4.ps1') -EnsureServiceOnly
+            }
             $health = $null
             try { $health = Invoke-RestMethod 'http://127.0.0.1:8080/health' -TimeoutSec 3 } catch { }
             if (-not $health) {

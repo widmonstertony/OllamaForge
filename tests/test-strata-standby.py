@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-prepare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "windows" / "strata-standby.py"))["prepare"]
+prepare = runpy.run_path(str(Path(__file__).parents[1] / "windows" / "strata-standby.py"))["prepare"]
 
 SERVER = """import time
 import threading
@@ -89,6 +89,18 @@ class StandbyTest(unittest.TestCase):
         service.running = True
         service.status = {"busy": True}
         check(True)
+
+    def test_fair_queue_requires_locked_probe(self):
+        file = self.serve / "server.py"
+        file.write_text("from serve.fifo_lock import FifoLock\n" + SERVER.replace(
+            "self.fifo = threading.Lock()", "self.fifo = FifoLock()"), encoding="utf-8")
+        lock = self.serve / "fifo_lock.py"
+        lock.write_text("class FifoLock:\n    pass\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "request lock"):
+            prepare(self.source, self.cache)
+        lock.write_text("class FifoLock:\n    def locked(self): return False\n", encoding="utf-8")
+        dest = prepare(self.source, self.cache)
+        self.assertIn("StandbyTelemetry", (dest / "serve/server.py").read_text(encoding="utf-8"))
 
     def test_version_change_and_unrecognized_source(self):
         first = prepare(self.source, self.cache)

@@ -319,6 +319,14 @@ index repair below. Genuine provider changes require a separately requested fork
 Cloud/local in-place switching in one old chat is not promised. Local GUI users
 can retain the independent OpenClaw and DeepSeek Harness connections below.
 
+## Two Strata models in DeepSeek on Windows
+
+Run `npm run deploy:dual-deepseek` in the existing checkout. This reuses a running 128K Flash Next IQ3_S endpoint or runs the 3.8 SC117 installer if absent. Allow about 90 GB for both models and components plus 10 GB free on the system drive for Compact conversion. For installed weights with Flash Next already serving, run `.\windows\Connect-DeepSeekQwen4.ps1 -Dual`.
+
+Open **DeepSeek + Strata** with the same shortcut or **Ctrl+Alt+D**. New chats default to Flash Next IQ3_S on 8080. Select Qwen4 Compact Abliterated on 8084 in the model menu for speed. Both use 128K context, the same workspace, native controls, Chrome and the signed-in GitHub CLI. Flash Next supports screenshots. Compact uses text and the accessibility tree.
+
+The first request after switching waits for outstanding inference, unloads the idle peer and loads the selected weights. The first prompt can reread conversation history. The five-minute idle timer remains enabled. Clients calling the inference endpoints directly do not use the Harness handoff.
+
 ## Qwen4 Compact Abliterated on Windows
 
 From the checkout on Windows x64, deploy the model and Harness together and create or refresh the **DeepSeek + Strata** desktop shortcut:
@@ -337,7 +345,7 @@ For the standalone text-only loopback API, start SC117's Compact model with the 
 .\windows\Start-Qwen4Compact.ps1 -Install -Lazy
 ```
 
-Open <http://127.0.0.1:8084/> or connect an OpenAI-compatible client to `http://127.0.0.1:8084/v1` with model ID `qwen4-35b-a3b-compact`. The default uses 131072 context, int8 KV, one slot, reasoning off and drafting off. Add `-Context 262144` for longer inputs. Subsequent starts can omit `-Install`. Lazy loading releases VRAM after five idle minutes. Set `-DataDirectory` on installation and subsequent starts to use a different SSD. Existing DeepSeek and Codex connections keep their own settings.
+Open <http://127.0.0.1:8084/> or connect an OpenAI-compatible client to `http://127.0.0.1:8084/v1` with model ID `qwen4-35b-a3b-compact`. The default uses 131072 context, int8 KV, one slot, reasoning off and MTP off. Strata v0.2.49 uses its unified engine with prompt lookup. The 16 GB RTX 4090 Laptop profile with 64 GB of RAM uses 1024-token chunks. Add `-Context 262144` for longer inputs. Subsequent starts can omit `-Install`. Lazy loading releases VRAM after five idle minutes. Set `-DataDirectory` on installation and subsequent starts to use a different SSD. Existing DeepSeek and Codex connections keep their own settings.
 
 On the tested laptop, three Chinese prompts with 256 generated tokens each reached 109–112 output tokens/s with plain decoding and 76–83 with MTP at 128K. A 21,545-token synthetic conversation took 7 seconds to first text, then 0.11 seconds on follow-up with 21,800 cached tokens. At 256K, one 259,632-token retrieval test returned the correct identifier after 93 seconds of initial prompt processing.
 
@@ -409,7 +417,7 @@ See `%LOCALAPPDATA%\OllamaForge\startup.log`.
 Requires Strata request metrics and `/v1/unload` on the Windows
 IQ3_S 128K service (8080). Codex locally pauses requests to this model while
 cloud requests continue. Other clients accessing 8080 directly can still wake
-the model. Standalone Ollama and Qwen4 Compact are outside this supervisor.
+the model. The supervisor also releases the idle 128K Compact service on 8084 for this checkout's converted tier. Standalone Ollama remains independent.
 
 Download is explicit and needs compatible NVIDIA hardware, sufficient RAM and SSD
 space. Existing runtime, preset and login tasks are preserved. Setup configures

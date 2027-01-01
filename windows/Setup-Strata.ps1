@@ -3,6 +3,7 @@ param(
     [switch]$Install,
     [switch]$Abliterated,
     [string]$ModelDirectory,
+    [switch]$SkipHarness,
     [switch]$RuntimeOnly,
     [switch]$InfrastructureOnly,
     [switch]$EnableStartup,
@@ -153,7 +154,7 @@ if (-not $RuntimeOnly -and -not $InfrastructureOnly) {
 if ($EnableStartup) {
     & (Join-Path $PSScriptRoot 'Install-StrataStartup.ps1')
 }
-if ($Abliterated) {
+if ($Abliterated -and !$SkipHarness) {
     $harnessArgs = @('launch','--no-open')
     $connectionFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.runtime\deepseek-harness\connection.json'
     $current = if (Test-Path -LiteralPath $connectionFile) { Get-Content -Raw -Encoding UTF8 -LiteralPath $connectionFile | ConvertFrom-Json }

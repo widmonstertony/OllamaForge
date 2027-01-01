@@ -1,3 +1,4 @@
+import { isDualStrata, strataAdmission } from './deepseek-dual-strata.mjs';
 import { projectColdHistory } from './src/harness/deepseek-cold-view.mjs';
 import { projectLocalTools } from './deepseek-local-tools.mjs';
 import fs from 'node:fs';
@@ -25,6 +26,7 @@ export const MLX_KV4_OUTPUT_TIMEOUT_MS = 2_400_000;
 const MLX_KV4_BODY_IDLE_MS = 90_000;
 
 export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) {
+  const admit = isDualStrata(connection) && strataAdmission(fetch);
   const baseURL = connection.baseURL.replace(/\/$/, '');
   const chat = new URL(`${baseURL}/chat/completions`).href;
   const routes = new Map([connection, ...(connection.additionalModels ?? [])].flatMap(model => {
@@ -89,7 +91,8 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
         return status.queued === true;
       };
     }
-    return monitoredFetch(fetch, input, options, monitoredDispatcher, queued);
+    const start = () => monitoredFetch(fetch, input, options, monitoredDispatcher, queued);
+    return admit ? admit(routes.get(url), start, options.signal) : start();
   };
 }
 

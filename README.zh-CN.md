@@ -291,6 +291,18 @@ npm run repair:native
 不再承诺旧对话中原地无缝切换云端/本地。需要本地 GUI 时，可继续使用下面已有的
 OpenClaw 和 DeepSeek Harness，它们独立于原生云端模型目录。
 
+## Windows 双模型切换
+
+```powershell
+npm run deploy:dual-deepseek
+```
+
+在 Windows x64 上使用支持 CUDA 13 的 NVIDIA 显卡。安装程序复用正在运行的 128K Flash Next IQ3_S 服务。缺少该服务时会调用 SC117 版 3.8 安装程序。首次安装两套模型请为模型和组件预留约 90 GB，另在系统盘保留约 10 GB 供 Strata 转换千问 4。仅需连接已安装并启动的 3.8 和已安装的 4 时，可运行 `.\windows\Connect-DeepSeekQwen4.ps1 -Dual`。
+
+用原 **DeepSeek + Strata** 图标或 **Ctrl+Alt+D** 打开中文界面。新对话默认使用千问 3.8 Flash Next IQ3_S（8080），在模型菜单选 **千问 4 Compact Abliterated · 128K · 高速**（8084）可切换。两者都支持 128K。3.8 能看截图，千问 4 使用文字和辅助功能树。电脑控制、Chrome 和本机已登录的 GitHub CLI 共用原工作区。切换后第一次请求会重新加载模型并读取必要的历史。
+
+Harness 会等另一个模型的请求处理完再释放其显存，闲置五分钟自动卸载。游戏监控开启时，进入游戏会释放空闲模型，退出游戏后按需加载。直接请求两个端口的外部程序不经过 Harness 的切换逻辑。
+
 ## Windows 千问 4 Compact Abliterated
 
 在 Windows x64 电脑上，从仓库根目录执行一条命令，安装模型和 Harness 并创建或更新 **DeepSeek + Strata** 桌面图标。
@@ -303,7 +315,7 @@ npm run deploy:qwen4-deepseek
 
 首次部署会先检查新 checkout 的目录权限。需要修复时，只给当前目录所有者补齐隔离 PowerShell 所需的权限，并备份原 ACL。已有 Harness 状态时跳过这项预检。
 
-也可单独运行本地文字聊天服务。默认使用 128K、int8 KV、单会话、关闭思考和推测解码。下载使用固定版本和 SHA-256 校验。
+也可单独运行本地文字聊天服务。默认使用 128K、int8 KV、单会话、关闭思考和 MTP。Strata v0.2.49 使用统一引擎和提示词查找。在 RTX 4090 Laptop 16 GB、64 GB 内存机型上使用 1024 分块。下载使用固定版本和 SHA-256 校验。
 
 ```powershell
 .\windows\Start-Qwen4Compact.ps1 -Install -Lazy
@@ -351,7 +363,7 @@ npm run deploy:strata-abliterated
 
 监控每 5 秒检查 Windows Game DVR 记录的程序路径、已知游戏进程和启动器信号。识别到游戏后，等本地请求和队列清空，再用 Strata 的 `/v1/unload` 卸载模型。最后一个游戏退出 45 秒后只解除请求限制，模型保持待机，直到下一次本地请求。日志在 `%LOCALAPPDATA%\OllamaForge\startup.log`。
 
-仅管理本仓库的 Windows Strata IQ3_S 128K 服务（8080），需要支持 `/v1/unload` 和请求队列指标的 Strata。游戏期间 Codex 暂停向该模型发送新请求，云端照常使用。直接访问 8080 的其他客户端仍可能主动唤醒模型。独立的 Ollama 和 Qwen4 Compact 不受此功能控制。
+游戏监控管理本仓库的 Windows Strata IQ3_S 128K 服务（8080）和新版 Compact 128K 服务（8084），需要支持 `/v1/unload` 和请求队列指标的 Strata。游戏期间 Codex 暂停向 3.8 发送新请求，云端照常使用。直接访问推理端口的其他客户端仍可能主动唤醒模型。独立的 Ollama 不受此功能控制。
 
 ~~~powershell
 npm run check:strata

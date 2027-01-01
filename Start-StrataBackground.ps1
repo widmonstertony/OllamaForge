@@ -28,6 +28,15 @@ do {
         if ($pauseReason) {
             $metrics = if (Test-GameStrataPreset $strata) { Get-Health 'http://127.0.0.1:8080/metrics' }
             $state = Update-StrataGameMode $pauseReason $strata $metrics
+            if (Test-Path (Join-Path $PSScriptRoot '.runtime\qwen4-compact\main-args.json')) {
+                $fast = Get-Health 'http://127.0.0.1:8084/health'
+                if ($fast.loaded -and $fast.service -eq 'strata' -and $fast.model -eq 'qwen4-35b-a3b-compact' -and $fast.max_context -eq 131072) {
+                    $activity = Get-Health 'http://127.0.0.1:8084/metrics'
+                    if ($activity.live.state -eq 'idle' -and $activity.live.queued -eq 0) {
+                        $null = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8084/v1/unload?wait=0' -MaximumRedirection 0 -TimeoutSec 30 -ContentType 'application/json' -Body '{"model":"qwen4-35b-a3b-compact"}'
+                    }
+                }
+            }
         } else {
             $ollama = Get-Health 'http://127.0.0.1:11434/api/version'
             $bridge = Get-Health 'http://127.0.0.1:11436/health'

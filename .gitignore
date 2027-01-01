@@ -245,3 +245,7 @@ docs/*
 !src/cloudflare/apple/Source/
 !src/cloudflare/apple/Source/App.swift
 !src/cloudflare/voice-cloud.mjs
+
+!deepseek-dual-strata.mjs
+!windows/prepare-qwen4.py
+!tests/test-dual-strata.mjs
