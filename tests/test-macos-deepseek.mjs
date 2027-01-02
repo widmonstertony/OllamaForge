@@ -77,3 +77,21 @@ test('Hermes uses the same advertised models and accepts only its own local clie
   const {data}=await (await fetch(url,{headers:{Authorization:'Bearer '+key}})).json();
   assert.deepEqual(data.map(m=>[m.id,m.context_length]),[['first',65536],['second',131072]]);
 });
+
+test('legacy private helpers resolve moved source files without changing user files',async()=>{
+  const {installLegacyHelperPaths}=await import('../deepseek-inference-fetch.mjs');
+  const fs=await import('node:fs');
+  const {pathToFileURL}=await import('node:url');
+  const base=new URL('../.runtime/',import.meta.url);
+  fs.mkdirSync(base,{recursive:true});
+  const dir=fs.mkdtempSync(new URL('legacy-fixture-',base));
+  const file=pathToFileURL(dir+'/helper.mjs');
+  const hook=installLegacyHelperPaths();
+  try {
+    const fixture="export {register} from '../../deepseek-working-context.mjs';export {install} from '../../deepseek-mlx-watchdog.mjs?v=2';export {apply} from '../../deepseek-silent-progress.mjs';";
+    fs.writeFileSync(file,fixture);
+    const helper=await import(file);
+    for(const name of ['register','install','apply'])assert.equal(typeof helper[name],'function');
+    assert.equal(fs.readFileSync(file,'utf8'),fixture);
+  }finally{hook.deregister();fs.rmSync(dir,{recursive:true,force:true})}
+});

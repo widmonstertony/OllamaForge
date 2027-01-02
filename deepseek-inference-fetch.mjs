@@ -6,7 +6,7 @@ import { projectLocalTools } from './deepseek-local-tools.mjs';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { BACKSTOP_MS, monitoredFetch } from './src/harness/deepseek-stall.mjs';
-import { createRequire } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 
 export const FLASH48_PROVIDER = 'ollamaforge-local-flash48';
 export const FLASH48_MODEL = 'swift-1.5-qwen3.8-flash-next-abliterated-sushi-2bpw-128k';
@@ -105,7 +105,28 @@ export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) 
   };
 }
 
+// Older per-session helpers live outside Git. Redirect only their exact
+// former imports, without touching a helper, session, or user override.
+export function installLegacyHelperPaths() {
+  const runtime = new URL('./.runtime/', import.meta.url).href;
+  const moved = new Map();
+  for (const name of ['working-context', 'mlx-watchdog', 'silent-progress']) {
+    const file = 'deepseek-' + name + '.mjs';
+    const old = new URL(file, import.meta.url);
+    if (!fs.existsSync(old)) moved.set(old.href, new URL('./src/harness/' + file, import.meta.url));
+  }
+  return registerHooks({resolve(specifier, context, next) {
+    if (context.parentURL?.startsWith(runtime) && specifier.startsWith('../') && specifier.includes('deepseek-')) {
+      const url = new URL(specifier, context.parentURL);
+      const replacement = moved.get(new URL(url.pathname, url).href);
+      if (replacement) return next(replacement.href + url.search + url.hash, context);
+    }
+    return next(specifier, context);
+  }});
+}
+
 export function installLocalInferenceFetch(settingsURL, web = false) {
+  if (web) installLegacyHelperPaths();
   const connection = JSON.parse(fs.readFileSync(settingsURL));
   // The opt-in Flash Next router may serve the primary provider for this launch.
   if (connection.inferenceURL) connection.baseURL = connection.inferenceURL;
