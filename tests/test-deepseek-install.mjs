@@ -61,7 +61,7 @@ try {
   await installHarness(runtime, dependencies, { install, stop, async configure(changed) {
     assert.equal(changed, true);
     await assert.rejects(installHarness(runtime, dependencies, {}), /in progress/);
-    assert.equal(version(), '0.4.0-rc.1');
+    assert.equal(version(), '0.4.0-rc.2');
     const options = resolveHarnessOptions({ command: 'launch' }, JSON.parse(read('connection.json')));
     assert.equal(options.workspace, saved.workspace);
     assert.equal(options.port, saved.port);

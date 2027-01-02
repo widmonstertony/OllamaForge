@@ -319,6 +319,21 @@ index repair below. Genuine provider changes require a separately requested fork
 Cloud/local in-place switching in one old chat is not promised. Local GUI users
 can retain the independent OpenClaw and DeepSeek Harness connections below.
 
+## Standalone DeepSeek on macOS
+
+Install Node 24 and the Xcode Command Line Tools on each Mac. Start your existing OllamaForge adapters or Ollama with a local chat model. Double click [DeepSeek.command](macos/DeepSeek.command) or run
+
+```sh
+npm run deploy:macos-deepseek
+npm run start:macos-deepseek
+```
+
+The locally built WebKit app lives at `~/Applications/DeepSeek Harness.app` with a Desktop shortcut. Closing its window leaves background work running. Press ⌘R to reconnect. Keep the checkout and Node installation in place. Rebuild the window after moving them with `npm run install:macos-deepseek`.
+
+Upgrades preserve the saved workspace and default model and defer when a task is active. A fresh installation checks the OllamaForge adapters on 3081 and 3091 for actual context limits. Otherwise it selects up to two installed local Ollama chat models capped at 32K by default. No weights are downloaded. Pass explicit endpoint options after `--` for a custom local server.
+
+With Hermes CLI installed, `npm run start:macos-hermes` starts a separate foreground session under `.runtime/hermes-mac` with a temporary loopback router on 8096. Both clients coordinate dual adapter requests via a local socket on 39081. Windows Strata uses 39080. Adapters perform the actual memory handoff. Other clients calling the inference ports directly do not use this queue.
+
 ## Two Strata models in DeepSeek on Windows
 
 Run `npm run deploy:dual-deepseek` in the existing checkout. This reuses a running 128K Flash Next IQ3_S endpoint or runs the 3.8 SC117 installer if absent. Allow about 90 GB for both models and components plus 10 GB free on the system drive for Compact conversion. For installed weights with Flash Next already serving, run `.\windows\Connect-DeepSeekQwen4.ps1 -Dual`.
@@ -514,7 +529,7 @@ For a new Windows installation of Qwen3.8 Flash Next IQ3_S 128K, run `npm run de
 
 With a running local Strata or Ollama endpoint, run `npm run deploy:deepseek` after pulling to install or update Harness and its Windows shortcut without downloading weights. Double-click **DeepSeek + Strata** or press **Ctrl+Alt+D**. Click the startup panel to hide it. Verified single-model Strata deployments start Web and model services in parallel. Changed source, dependency manifests or profiles trigger setup checks again. If Chrome reports a busy profile, the shortcut opens the same local service in a separate Chrome profile without copying browser logins or extensions.
 
-Both commands pin Harness and the desktop and Chrome plugins to **0.4.0-rc.1**. The installer stages and verifies the packages before checking for active Web tasks. If busy, retry after the task finishes. Failed profile validation rolls back the packages and configuration. Conversations, attachments, workspace selection and language preferences stay local to `.runtime/deepseek-harness`. A fresh clone does not transfer another computer's history or credentials.
+Both commands pin Harness and the desktop and Chrome plugins to **0.4.0-rc.2**. The installer stages and verifies the packages before checking for active Web tasks. If busy, retry after the task finishes. Failed profile validation rolls back the packages and configuration. Conversations, attachments, workspace selection and language preferences stay local to `.runtime/deepseek-harness`. A fresh clone does not transfer another computer's history or credentials.
 
 If you already configured multiple local models, use
 `npm run launch:deepseek -- --default-model <configured-model-id>` to set the

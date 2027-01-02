@@ -291,6 +291,33 @@ npm run repair:native
 不再承诺旧对话中原地无缝切换云端/本地。需要本地 GUI 时，可继续使用下面已有的
 OpenClaw 和 DeepSeek Harness，它们独立于原生云端模型目录。
 
+## macOS 独立 DeepSeek 应用
+
+在每台 Mac 本机安装 Node.js 24 和 Xcode 命令行工具
+先启动已配置的 OllamaForge 本地模型服务或装有聊天模型的 Ollama
+双击 [DeepSeek.command](macos/DeepSeek.command) 即可编译安装并启动
+也可以在仓库目录运行
+
+```sh
+npm run deploy:macos-deepseek
+npm run start:macos-deepseek
+```
+
+安装位置为 `~/Applications/DeepSeek Harness.app`　桌面同时创建快捷方式
+独立窗口使用系统 WebKit 加载本机 Harness　关闭窗口会保留后台任务
+按 ⌘R 重新连接　只重建窗口时运行 `npm run install:macos-deepseek`
+请保留仓库和 Node 安装目录　移动后在新位置重新安装
+
+已有连接会保留默认模型及工作区　升级时若有任务正在进行会暂停升级
+首次安装优先识别 3081 和 3091 上的 OllamaForge 模型及其实际上下文
+没有这两套服务时会选择最多两个本地 Ollama 聊天模型　默认上下文上限 32K
+不会下载模型权重　其他兼容服务可以用 `--base-url` 和 `--model` 和 `--context` 显式接入
+
+如已安装 Hermes CLI 可选运行 `npm run start:macos-hermes`
+单独配置放在 `.runtime/hermes-mac`　退出命令后本机 8096 路由随之关闭
+双服务模式下两个助手在本机 39081 协调请求　等忙碌的任务结束再切换
+实际卸载由模型服务负责　直接请求模型的其他客户端不经过此队列
+
 ## Windows 双模型切换
 
 ```powershell
@@ -468,7 +495,7 @@ Windows 新机首次部署 Qwen3.8 Flash Next IQ3_S 128K 可直接运行 `npm ru
 
 如果本机已有运行中的 Strata 或 Ollama，拉取更新后运行 `npm run deploy:deepseek` 即可安装或更新 Harness 和桌面图标。它沿用本机保存的连接，无需下载模型。双击 **DeepSeek + Strata** 或按 **Ctrl+Alt+D**。右下角会显示启动阶段和用时，点击提示只会将它隐藏。已验证的单模型 Strata 配置会并行启动网页和模型服务，代码、依赖清单或配置变化时重新验证。Chrome 报个人资料被占用时，启动器会使用单独的本机 Chrome 配置打开同一服务，原浏览器的登录状态和扩展不会复制过去。
 
-两个入口均使用 Harness **0.4.0-rc.1** 和同版本的电脑控制、Chrome 插件。升级器先在独立目录安装并核对版本，再检查 Web 任务是否空闲。任务运行中会保留原服务，结束后重试即可。新版配置验证失败时会回滚依赖和配置。对话、附件、工作区和语言偏好留在本机的 `.runtime/deepseek-harness` 中。新电脑拉取代码不会同步其他电脑上的对话或凭据。
+两个入口均使用 Harness **0.4.0-rc.2** 和同版本的电脑控制、Chrome 插件。升级器先在独立目录安装并核对版本，再检查 Web 任务是否空闲。任务运行中会保留原服务，结束后重试即可。新版配置验证失败时会回滚依赖和配置。对话、附件、工作区和语言偏好留在本机的 `.runtime/deepseek-harness` 中。新电脑拉取代码不会同步其他电脑上的对话或凭据。
 
 使用 Strata IQ3_S 128K 聊天时，Harness 默认先发送常用工具的参数。需要电脑或 Chrome 操作时，模型可通过 `load_tools` 加载 `desktop`、`chrome` 或指定工具，后续步骤沿用已加载的工具。GitHub 通过原有 shell 调用已登录的 `gh`。标题取自首条消息，因此单卡可以立即处理对话。此前明确选择的工具配置继续生效。
 

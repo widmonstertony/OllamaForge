@@ -1,3 +1,5 @@
+import { macAdmission } from './macos/deepseek-models.mjs';
+import { withModelSlot } from './src/harness/model-slot.mjs';
 import { isDualStrata, strataAdmission } from './deepseek-dual-strata.mjs';
 import { projectColdHistory } from './src/harness/deepseek-cold-view.mjs';
 import { projectLocalTools } from './deepseek-local-tools.mjs';
@@ -26,7 +28,14 @@ export const MLX_KV4_OUTPUT_TIMEOUT_MS = 2_400_000;
 const MLX_KV4_BODY_IDLE_MS = 90_000;
 
 export function localInferenceFetch(connection, { Agent, fetch }, defaultFetch) {
-  const admit = isDualStrata(connection) && strataAdmission(fetch);
+  const strata = isDualStrata(connection) && strataAdmission(fetch);
+  const admit = strata ? (url, start, signal) => withModelSlot(39080, () => strata(url, start, signal), signal)
+    : process.platform === 'darwin' && macAdmission(connection, async (url, signal) => {
+      const timeout = AbortSignal.timeout(3000);
+      const response = await fetch(url, { redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      if (!response.ok) throw Error('模型状态不可用 HTTP ' + response.status);
+      return response.json();
+    });
   const baseURL = connection.baseURL.replace(/\/$/, '');
   const chat = new URL(`${baseURL}/chat/completions`).href;
   const routes = new Map([connection, ...(connection.additionalModels ?? [])].flatMap(model => {

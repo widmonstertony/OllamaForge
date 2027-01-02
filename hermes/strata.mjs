@@ -6,10 +6,11 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { withModelSlot } from '../src/harness/model-slot.mjs';
 import { strataAdmission } from '../deepseek-dual-strata.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const models = new Map([
+const strataModels = new Map([
   ['qwen3.8-flash-next-iq3_s', 'http://127.0.0.1:8080/v1'],
   ['qwen4-35b-a3b-compact', 'http://127.0.0.1:8084/v1'],
 ]);
@@ -28,7 +29,7 @@ async function ensure(model, url, signal, request) {
   try { await health(); return; }
   catch (error) { if (error.cause?.code !== 'ECONNREFUSED') throw error; }
   const windows = fs.existsSync(path.join(root, 'windows', 'Connect-DeepSeekQwen4.ps1')) ? 'windows' : '';
-  const command = url === models.get('qwen4-35b-a3b-compact')
+  const command = url === strataModels.get('qwen4-35b-a3b-compact')
     ? [path.join(root, windows, 'Connect-DeepSeekQwen4.ps1'), '-EnsureServiceOnly']
     : [path.join(root, 'Start-StrataBackground.ps1'), '-Once'];
   await execute('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', ...command],
@@ -41,21 +42,23 @@ function gamePaused() {
   return lease && Date.now() - lease.mtimeMs < 30000;
 }
 
-export function router({ key, request = fetch, paused = gamePaused, ready = ensure } = {}) {
+export function router({ key, request = fetch, paused = gamePaused, ready = ensure, models = strataModels,
+  admission, context = () => 131072, owner = 'strata' } = {}) {
   if (!key || key.length < 32) throw Error('Missing local Hermes key');
-  const admit = strataAdmission(request, paused);
+  const queue = strataAdmission(request, paused);
+  const admit = admission ?? ((target, start, signal) => withModelSlot(39080, () => queue(target, start, signal), signal));
   return createServer(async (req, res) => {
     const send = (status, body) => {
       if (!res.headersSent && !res.destroyed)
         res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body));
     };
-    const error = (status, message) => send(status, { error: { message, type: 'local_strata' } });
+    const error = (status, message) => send(status, { error: { message, type: 'local_' + owner } });
     if (req.headers.host !== '127.0.0.1:' + req.socket.localPort || req.headers.origin ||
         req.headers.authorization !== 'Bearer ' + key) return error(403, 'Forbidden');
     if (req.method === 'GET' && req.url === '/health') return send(200, {service:name, root});
     if (req.method === 'GET' && req.url === '/v1/models')
       return send(200, { object:'list', data:[...models.keys()].map(id =>
-        ({ id, object:'model', owned_by:'strata', context_length:131072 })) });
+        ({ id, object:'model', owned_by:owner, context_length:context(id) })) });
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return error(404, 'Unsupported route');
     const ctrl = new AbortController();
     const {signal} = ctrl;
@@ -86,7 +89,7 @@ export function router({ key, request = fetch, paused = gamePaused, ready = ensu
       if (signal.aborted) return;
       if (res.headersSent) return res.destroy();
       if (err instanceof SyntaxError) return error(400,'Invalid JSON');
-      error(503, err.message.startsWith('游戏') ? err.message : '本地模型未就绪，请检查 Strata 服务和游戏状态。');
+      error(503, err.message.startsWith('游戏') ? err.message : owner === 'strata' ? '本地模型未就绪，请检查 Strata 服务和游戏状态。' : '本地模型未就绪　请核对模型服务状态');
       console.error(new Date().toISOString(), err.code || err.name, err.message.split('\n')[0].slice(0,200));
     }
   });

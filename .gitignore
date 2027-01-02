@@ -257,3 +257,10 @@ docs/*
 !deepseek-dual-strata.mjs
 !windows/prepare-qwen4.py
 !tests/test-dual-strata.mjs
+!macos/DeepSeek.swift
+!macos/deepseek-desktop.mjs
+!macos/deepseek-models.mjs
+!src/harness/model-slot.mjs
+!tests/test-macos-deepseek.mjs
+!macos/hermes-local.mjs
+!macos/DeepSeek.command

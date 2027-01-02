@@ -12,7 +12,7 @@ import { webTimeoutPatch } from './src/harness/deepseek-stall.mjs';
 import { QWEN4_ABLITERATED, QWEN4_MODEL } from './deepseek-qwen4-tools.mjs';
 import { wechatEntries } from './src/harness/deepseek-wechat-mcp.mjs';
 
-export const DSH_VERSION = '0.4.0-rc.1';
+export const DSH_VERSION = '0.4.0-rc.2';
 export const DSH_PACKAGES = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp'];
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const RUNTIME = path.join(ROOT, '.runtime', 'deepseek-harness');
@@ -427,6 +427,8 @@ function harnessSourceHash() {
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-strata-tools.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-shell-loop-guard.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-dual-strata.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'macos/deepseek-models.mjs')))
+    .update(fs.readFileSync(path.join(ROOT, 'src/harness/model-slot.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-inference-fetch.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'src/harness/deepseek-cold-view.mjs')))
     .update(fs.readFileSync(path.join(ROOT, 'deepseek-turn-resume.mjs')))
@@ -467,7 +469,7 @@ export function canReuseDesktop(runtime = RUNTIME) {
   } catch { return false; }
 }
 
-export async function connectHarness(options) {
+export async function connectHarness(options, {install = installPackages} = {}) {
   const connection = await discoverConnection(options);
   if (options['default-model']) connection.defaultModel = options['default-model'];
   if (connection.baseURL === 'http://127.0.0.1:11434/v1') {
@@ -494,7 +496,7 @@ export async function connectHarness(options) {
   const dependencies = [...DSH_PACKAGES.map(name => [name, DSH_VERSION]), ['undici', UNDICI_VERSION]];
   const stop = () => stopHarness({ onlyIfIdle: true });
   await installHarness(RUNTIME, dependencies, {
-    install: installPackages, stop,
+    install, stop,
     async configure(upgraded) {
       if (!upgraded && fs.existsSync(SETTINGS) && (fs.readFileSync(SETTINGS, 'utf8') !== settings ||
           !fs.existsSync(PATCH) || fs.readFileSync(PATCH, 'utf8') !== patch)) await stop();
@@ -602,7 +604,8 @@ export function serveHarness() {
     && wechatEntries(path.join(RUNTIME, 'wechat-mcp.json')).length ? '1' : '0';
   // Keep native stderr out of Windows PowerShell 5.1's NativeCommandError path.
   // These are UTF-8 logs; a fresh process also gets a fresh private startup URL.
-  const stdout = fs.openSync(WEB_LOG, 'w');
+  const stdout = fs.openSync(WEB_LOG, 'w', 0o600);
+  if (process.platform === 'darwin') fs.fchmodSync(stdout, 0o600);
   const stderr = fs.openSync(path.join(RUNTIME, 'web.stderr.log'), 'w');
   let child;
   try { child = spawn(process.execPath, harnessArgs('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']), { env, stdio: ['ignore', stdout, stderr], windowsHide: true }); }
@@ -730,7 +733,7 @@ export async function stopHarness({ onlyIfIdle = false } = {}) {
 
 export async function recoverHarness() {
   if (process.platform !== 'darwin') throw new Error('Harness background recovery is for macOS.');
-  if (fs.existsSync(WEB_PAUSED) || !fs.existsSync(SETTINGS) || ownedUnixProcess({ tolerateStale: true })) return;
+  if (fs.existsSync(path.join(RUNTIME, '.installing')) || fs.existsSync(WEB_PAUSED) || !fs.existsSync(SETTINGS) || ownedUnixProcess({ tolerateStale: true })) return;
   const { port } = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
 
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid saved Harness port.');

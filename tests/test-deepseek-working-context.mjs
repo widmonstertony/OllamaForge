@@ -43,9 +43,9 @@ await run(agent,2);
 assert.equal(calls.length,3);
 console.log('PASS: user constraints, previous checkpoint, last edit, tail, session isolation, no tool data and bounded cadence');
 
-const base='./.runtime/deepseek-harness/node_modules/@deepseek-ai';
-if(existsSync(base+'/dsh-session/lib/index.js')){
- const sdk=name=>import(base+'/'+name+'/lib/index.js');
+const base=new URL('../.runtime/deepseek-harness/node_modules/@deepseek-ai/',import.meta.url);
+if(existsSync(new URL('dsh-session/lib/index.js',base))){
+ const sdk=name=>import(new URL(name+'/lib/index.js',base));
  const sessionAPI=await sdk('dsh-session');
  const {createUserMessage,createAssistantMessage,createToolResultMessage}=await sdk('dsh-llm');
  async function example(){
@@ -55,6 +55,7 @@ if(existsSync(base+'/dsh-session/lib/index.js')){
    const log=sessionAPI.checkSessionLog('demo',sessionAPI.buildSessionHeader('demo'),undefined,undefined,'snapshot');
    // The fixture uses one full header and no incremental header patches.
    const state={getState(data,key){
+     if(key==='requestContext')return {meta:{},value:{contextWindow:131072}};
      assert.equal(key,'requestHeader');
      return {meta:{},value:data.snapshotEvents().findLast(e=>e.type==='request/header')?.data.header};
    }};
@@ -75,13 +76,11 @@ if(existsSync(base+'/dsh-session/lib/index.js')){
  }
  const fixture={session:s};
  const local={...ctx,agents:{get:()=>fixture},tokenMeter:{measure:()=>({totalTokens:72000,surfaceTokens:65000,nodes:s.surface.nodes.map(seq=>({seq,tokens:900,heuristicTokens:900}))}),estimateMessage:()=>120}};
- const notes=[]; local.balance=(await sdk('dsh-compaction')).toolPairingBalancedAfter;
+ const notes=[];
  await register({isolate:()=>({plugin:(Type,options)=>{
    assert.equal(options.auto,false);
-   const engine=Object.create(Type.prototype);
-   Object.defineProperty(engine,'ctx',{value:local});
-   install(local,{sessionId:'demo'},engine,local.balance,n=>notes.push(n));
- }})},{sessionId:'demo'},process.cwd(),()=>{});
+   new Type({...local,reflect:{provide(){}},sessionProjections:{register:()=>Promise.resolve()}});
+ }})},{sessionId:'demo'},process.cwd(),n=>notes.push(n));
  await run(fixture);
  assert.equal(notes.at(-1).phase,'compacted');
  assert.ok(s.surface.nodes.length<30);
