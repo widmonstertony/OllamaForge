@@ -318,6 +318,49 @@ npm run start:macos-deepseek
 双服务模式下两个助手在本机 39081 协调请求　等忙碌的任务结束再切换
 实际卸载由模型服务负责　直接请求模型的其他客户端不经过此队列
 
+### 在另一台 Mac 上启动 128K 双模型
+
+先准备 Apple Silicon 原生 Python 3.10 或更新版本及与本机系统匹配的 Splash 发行包
+在终端将下面五个变量设为这台 Mac 上已有的目录　路径可以包含空格
+
+| 变量 | 目录 |
+| --- | --- |
+| `SPLASH_DIR` | 含 `install/launcher.py` 和 `python/bin/python3` 的 Splash 运行时　测试版本 1.7.7 |
+| `QWEN4_DIR` | Qwen4 35B A3B 4bit Abliterated 的原始 MLX 权重 |
+| `DFLASH2_DIR` | 对应 Qwen4 的 DFlash2 草稿模型　建议和主权重一起放在快速 SSD |
+| `QWEN38_DIR` | Qwen3.8 27B Abliterated 的 MLX 权重 |
+| `MLX_VENV` | 27B 的 Python 虚拟环境　测试版本为 `mlx==0.32.4` 和 `mlx-lm==0.32.2` |
+
+在已有仓库里运行　全新克隆可跳过第一行
+
+```sh
+git pull --ff-only
+npm run start:macos-qwen -- --save \
+  --runtime "$SPLASH_DIR" --weights "$QWEN4_DIR" --draft "$DFLASH2_DIR" \
+  --mlx27 "$QWEN38_DIR" --python27 "$MLX_VENV/bin/python"
+npm run start:macos-qwen -- --check
+npm run start:macos-qwen
+```
+
+只用 35B 时将整行 `--mlx27` 参数替换为 `--only35`
+首次运行用 `--save` 保存到当前用户的 `~/Library/Application Support/OllamaForge/qwen-pair/settings.json`
+换盘后用新路径重跑保存命令　只读检查只验证路径和预算　不会加载模型
+未保存时也能读取同一用户已有的 `qwen4/splash-backend.json` 和默认模型目录
+本命令不下载模型也不替换原有服务　端口已被占用时不要重复启动
+
+保持终端运行　另开终端首次部署 `npm run deploy:macos-deepseek`
+Harness 会从 3081 和 3091 发现模型　3082 和 3092 留给内部引擎
+请求通过本机回环地址的 `/v1/chat/completions` 发送　切换前会等上一条请求完成并释放旧模型
+访问 `/health` 可查 `engine` 和 `startup_phase`　按 Control C 退出
+27B 采用 4 位 KV 和 512 token 分块　35B 采用 int8 KV 和 DFlash2
+
+48 GiB 机器默认给 Splash 30 GiB 总预算和 17200 MiB 专家缓存　内存较少时自动下调
+可用 `--memory-gib` 和 `--expert-mib` 调整　预算不代表能在任意机器跑满 128K
+第一次校验文件或换盘可能更久　90 秒后结合读取进度和预热步数判断　停滞 45 秒或总耗时达到 240 秒才判为超时
+进程退出或有效窗口不足 131072 会提前报错
+如另有兼容的 35B MLX VLM 环境可在保存时添加 `--fallback35 "$MLX35_DIR" --python35 "$VLM_VENV/bin/python"`
+只有显式配置后才会在 Splash 启动失败时回退　失败后五分钟内新启动会沿用备用引擎　不会重放已发出的推理
+
 ## Windows 双模型切换
 
 ```powershell

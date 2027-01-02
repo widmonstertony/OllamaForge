@@ -334,6 +334,37 @@ Upgrades preserve the saved workspace and default model and defer when a task is
 
 With Hermes CLI installed, `npm run start:macos-hermes` starts a separate foreground session under `.runtime/hermes-mac` with a temporary loopback router on 8096. Both clients coordinate dual adapter requests via a local socket on 39081. Windows Strata uses 39080. Adapters perform the actual memory handoff. Other clients calling the inference ports directly do not use this queue.
 
+### Run both 128K models on another Apple Silicon Mac
+
+Use native Python 3.10 or newer and a Splash release compatible with that Mac. Set the following shell variables to existing directories on this machine. The launcher downloads nothing.
+
+| Variable | Directory |
+| --- | --- |
+| `SPLASH_DIR` | Splash runtime containing `install/launcher.py` and `python/bin/python3` (tested with 1.7.7) |
+| `QWEN4_DIR` | Original MLX checkpoint for Qwen4 35B A3B 4bit Abliterated |
+| `DFLASH2_DIR` | Matching Qwen4 DFlash2 draft, preferably on the same fast SSD |
+| `QWEN38_DIR` | Qwen3.8 27B Abliterated MLX checkpoint |
+| `MLX_VENV` | Python virtual environment for 27B (tested with `mlx==0.32.4` and `mlx-lm==0.32.2`) |
+
+Run in the checkout. Skip the pull on a fresh clone.
+
+```sh
+git pull --ff-only
+npm run start:macos-qwen -- --save \
+  --runtime "$SPLASH_DIR" --weights "$QWEN4_DIR" --draft "$DFLASH2_DIR" \
+  --mlx27 "$QWEN38_DIR" --python27 "$MLX_VENV/bin/python"
+npm run start:macos-qwen -- --check
+npm run start:macos-qwen
+```
+
+For 35B alone replace the entire `--mlx27` line with `--only35`. The first command with `--save` writes only to `~/Library/Application Support/OllamaForge/qwen-pair/settings.json`. Repeat it with new paths after moving drives. Without a saved profile the launcher can also use an existing per-user `qwen4/splash-backend.json` and standard model directories. The check validates paths and budgets without loading any weights. Existing adapters stay intact. Avoid starting a second copy on occupied ports.
+
+Leave the process running and use `npm run deploy:macos-deepseek` in a second terminal for initial Harness discovery. Loopback chat endpoints on 3081 and 3091 serve `/v1/chat/completions`. Reserve 3082 and 3092 for internal workers. Switching waits for the active request to finish and releases its model first. Inspect `engine` and `startup_phase` at `/health`. Stop with Control C. The 27B worker uses 4 bit KV with 512 token chunks. The 35B worker uses int8 KV with DFlash2.
+
+Defaults on a 48 GiB Mac are 30 GiB for Splash including a 17200 MiB expert cache. Smaller machines get reduced budgets. Override with `--memory-gib` and `--expert-mib`. Actual 128K capacity depends on available memory. First verification or moving drives can take longer. After 90 seconds a launch needs 45 seconds without new disk reads or warmup progress to time out. The hard limit is 240 seconds. Process exit or insufficient context fails early.
+
+To opt into a compatible local 35B MLX VLM fallback add `--fallback35 "$MLX35_DIR" --python35 "$VLM_VENV/bin/python"` when saving. A Splash startup failure then selects the fallback with a five minute retry cooldown. An inference that already started is never replayed.
+
 ## Two Strata models in DeepSeek on Windows
 
 Run `npm run deploy:dual-deepseek` in the existing checkout. This reuses a running 128K Flash Next IQ3_S endpoint or runs the 3.8 SC117 installer if absent. Allow about 90 GB for both models and components plus 10 GB free on the system drive for Compact conversion. For installed weights with Flash Next already serving, run `.\windows\Connect-DeepSeekQwen4.ps1 -Dual`.

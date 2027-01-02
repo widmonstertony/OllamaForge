@@ -7,6 +7,12 @@ import mlx.core as mx
 from mlx_lm import server
 
 
+if len(sys.argv) == 3:
+    # The paired launcher starts through the repository's progress wrapper.
+    from harness_qwen_decode import install
+    install()
+
+
 class BoundedResponseGenerator(server.ResponseGenerator):
     def _tokenize(self, tokenizer, request, args):
         result = super()._tokenize(tokenizer, request, args)
@@ -16,7 +22,7 @@ class BoundedResponseGenerator(server.ResponseGenerator):
 
 
 server.ResponseGenerator = BoundedResponseGenerator
-model = Path(__file__).resolve().parent / 'huihui-qwen38/mlx'
+model = Path(sys.argv[2]) if len(sys.argv) == 3 else Path(__file__).resolve().parent / 'huihui-qwen38/mlx'
 mx.set_cache_limit(512 * 1024**2)
 sys.argv = [sys.argv[0], '--host', '127.0.0.1', '--port', sys.argv[1], '--model', str(model.resolve()),
             '--kv-bits', '4', '--kv-group-size', '64', '--quantized-kv-start', '0',

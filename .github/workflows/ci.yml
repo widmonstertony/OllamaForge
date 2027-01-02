@@ -23,6 +23,9 @@ jobs:
       - name: macOS MLX request handoff
         if: runner.os == 'macOS'
         run: python3 macos/test_mlx_request_handoff.py
+      - name: Portable Qwen startup and memory handoff
+        if: runner.os == 'macOS'
+        run: python3 macos/test_qwen_pair.py
       - name: Flash Next installer and model catalog
         if: runner.os == 'macOS'
         run: python3 macos/test_flash_next.py

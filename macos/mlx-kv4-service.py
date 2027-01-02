@@ -71,7 +71,7 @@ def worker_port(peer):
     if worker and worker.poll() is None:
         return WORKER_PORT
     if not (ROOT / 'huihui-qwen38/mlx/config.json').is_file():
-        raise RuntimeError('Qwen weights are unavailable. Connect TonyBigDriv.')
+        raise RuntimeError('Qwen weights are unavailable. Check the configured MLX model directory and its volume.')
     # Jarvis uses Ollama independently. Wait for its idle timeout without
     # stopping that model or interrupting any active automation.
     deadline = time.monotonic() + 360
