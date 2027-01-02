@@ -345,7 +345,9 @@ npm run deploy:strata-abliterated
 
 数据默认存放在与仓库同级的 **Strata-data**。可以用 `-DataDirectory` 选择其他 SSD，也可以用 `-ModelDirectory` 指向存有两个原名 SC117 分片的目录。例如 `npm run deploy:strata-abliterated -- -DataDirectory "E:\AI data" -ModelDirectory "E:\Models\SC117\IQ3_S"`。安装器按固定版本的 SHA-256 校验两个文件，支持断点续传，单独建立 pack，保留已有权重。上下文 131,072，KV 为 Q4_0，MTP 和 drafting 关闭。消融已写入权重，显卡和常驻内存预算按目标机器选择。
 
-在 Windows 上运行 `npm run check:strata` 可预览选中的显卡和内存预算。64 GB 级机器给常驻专家分配 28 GiB，会话缓存使用 1 个槽位、共 2,048 MiB。内存越大，常驻预算越高，最高 48 GiB。达到上限时，2 个槽位共享 2,560 MiB 会话缓存。安装器至少预留 2,048 MiB 显存，预填充分块由 Strata 自动选择。降低内存占用可能增加 SSD 读取。
+在 Windows 上运行 `npm run check:strata` 可预览选中的显卡和内存预算。64 GB 级机器中，系统识别的物理内存达到 63 GiB、显存达到 15,360 MiB 时，常驻专家预算为 30 GiB。其他受支持的 64 GB 配置从 28 GiB 起。预算随物理内存增加，最高 48 GiB。低于上限时使用 1 个 2,048 MiB 会话缓存槽位，达到上限时 2 个槽位共享 2,560 MiB。安装器至少预留 2,048 MiB 显存，预填充分块由 Strata 自动选择。
+
+分配专家缓存时预留 9 GiB 系统内存，内存紧张时引擎可减少实际分配量。后续推理缓冲和其他应用仍会消耗可用内存。RTX 4090 Laptop 16 GB 实测中，30 GiB 比 28 GiB 少读文件，较短的请求用时仍有波动。Windows 启动器在私有副本中调用 Strata 自带的参数探测器，检查引擎帮助中未列出的内存参数。部署和冷启动会同时核对已保存的预设与实际生成的引擎参数。
 
 已有安装拉取更新后，可在空闲时运行 `npm run restart:strata`，也可以等下次主动使用本地模型时冷启动。启动器会识别旧版 SC117 默认参数，确认启动计划无需下载后再升级。登录时保留自定义预设。重新执行部署命令则按本机硬件重新配置。长上下文运行时尽量避免同时启动其他高内存负载。
 

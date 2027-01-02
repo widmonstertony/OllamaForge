@@ -70,9 +70,11 @@ if ($Install) {
         Invoke-StrataStandbyLaunch $strata @('launch','--family','qwen','--model','iq3_s','--context','128k',
             '--kv','q4_0','--mtp','off','--drafting','off','--gpu',$hardware.GpuIndex,'--vision','cpu','--parallel',1,
             '--set',"vram-reserve-mib=$($hardware.VramReserveMiB)",'--set',"resident-budget-gib=$($hardware.ResidentBudgetGiB)",
+            '--set',"ram-keep-gib=$($hardware.RamKeepGiB)",
             '--set',"idle-unload=$(Get-StrataIdleSeconds)",'--access','local','--port',8080,'--data-dir',$DataDirectory,
             '--save-preset','Codex IQ3_S 128K','--yes','--no-tui')
         if ($LASTEXITCODE -ne 0) { throw "Strata installation failed: $LASTEXITCODE" }
+        Assert-StrataFlashMemory $hardware.ResidentBudgetGiB $hardware.RamKeepGiB
     }
 } elseif ($RuntimeOnly -and -not $InfrastructureOnly -and -not (Test-Strata)) {
     if (-not $strata) { throw 'Strata is missing. Run npm run download:strata once.' }

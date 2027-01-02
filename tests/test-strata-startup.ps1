@@ -2,6 +2,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'windows\Repair-StrataRuntimeAlias.ps1')
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'windows\Strata-WindowsRuntime.ps1')
 $originalRuntime = $env:STRATA_RUNTIME_DIR
+$originalLocal = $env:LOCALAPPDATA
+$originalPresets = $env:STRATA_LAUNCH_PRESET_DIR
 $originalFixture = $env:OLLAMAFORGE_RESTART_FIXTURE
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('of-runtime-' + [guid]::NewGuid().ToString('N').Substring(0,16))
 $physical = Join-Path $testRoot 'Local\Strata\runtime'
@@ -251,11 +253,13 @@ if ($RuntimeOnly) {
         [pscustomobject]@{Index=1;Name='GPU larger';MemoryMiB=24576}
     )
     $profile = Get-StrataHardwareProfile -RamGiB 63.6 -Gpus $gpuSet
-    if ($profile.GpuIndex -ne 1 -or $profile.ResidentBudgetGiB -ne 28) { throw 'Wrong GPU or RAM budget selected.' }
-    foreach ($case in @(@(60,28,1),@(64,28,1),@(65,28,1),@(79.5,42,1),@(95.5,48,2),@(128,48,2))) {
+    if ($profile.GpuIndex -ne 1 -or $profile.ResidentBudgetGiB -ne 30) { throw 'Wrong GPU or RAM budget selected.' }
+    $smallGpu = Get-StrataHardwareProfile 64 @(@{Index=0; Name='12 GB'; MemoryMiB=12288})
+    if ($smallGpu.ResidentBudgetGiB -ne 28) { throw 'Keep the conservative budget on 12 GB cards.' }
+    foreach ($case in @(@(60,28,1),@(62.9,28,1),@(63,30,1),@(64,30,1),@(65,30,1),@(79.5,42,1),@(95.5,48,2),@(128,48,2))) {
         $hw = Get-StrataHardwareProfile $case[0] $gpuSet
         if ($hw.ResidentBudgetGiB -ne $case[1] -or $hw.ConversationCacheSlots -ne $case[2] -or
-            $hw.VramReserveMiB -ne 2048) { throw "Incorrect memory profile at $($case[0]) GiB." }
+            $hw.VramReserveMiB -ne 2048 -or $hw.RamKeepGiB -ne 9) { throw "Incorrect memory profile at $($case[0]) GiB." }
     }
     $largeProfile = Get-StrataHardwareProfile -RamGiB 127.5 -Gpus $gpuSet
     if ($largeProfile.ResidentBudgetGiB -ne 48) { throw 'Expert RAM budget must adapt on larger PCs.' }
@@ -282,6 +286,17 @@ if ($RuntimeOnly) {
         $customModels = Join-Path $testRoot ('external model ' + [char]0x578B)
         $fixtureFirst = Join-Path $customModels 'Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf'
         $state = @{online=$false; calls=0; wrong=$false}
+        $env:LOCALAPPDATA = $testRoot
+        $env:STRATA_LAUNCH_PRESET_DIR = Join-Path $testRoot 'preset dir'
+        $launchDir = Join-Path $testRoot 'Strata\launch'
+        $runFile = Join-Path $launchDir 'codex-iq3_s-128k.json'
+        New-Item -ItemType Directory -Path $launchDir,$env:STRATA_LAUNCH_PRESET_DIR -Force | Out-Null
+        function Write-FlashFixture($extra) {
+            @{extra=$extra} | ConvertTo-Json | Set-Content -LiteralPath (Get-StrataFlashPresetPath)
+            $options = @('--resident-budget-gib',$extra.'--resident-budget-gib','--ram-keep-gib',$extra.'--ram-keep-gib')
+            if ($state.drop) { $options = $options[2..3] }
+            @{port=8080;model_name='qwen3.8-flash-next-iq3_s';args=$options} | ConvertTo-Json | Set-Content -LiteralPath $runFile
+        }
         function New-Object {
             param($TypeName,$ArgumentList)
             if ($TypeName -ne 'Threading.Mutex') { throw "Unexpected fixture constructor: $TypeName" }
@@ -324,6 +339,7 @@ if ($RuntimeOnly) {
                 if ($i -lt 0 -or $args[$i+1] -ne $entry[1]) { throw "Wrong launch option $($entry[0])" }
             }
             $state.extra = $extra
+            Write-FlashFixture $extra
             if ($extra.'--idle-unload' -ne '300') { throw 'Fresh deployment must unload after five minutes.' }
             if ($args -notcontains 'conversation-cache-min-tokens=1024') { throw 'Small conversation cache missing.' }
             $state.online=$true; $state.calls++
@@ -335,13 +351,14 @@ if ($RuntimeOnly) {
         $state.online = $false
         $laptop = Get-StrataHardwareProfile 63.6 @(@{Index=1; Name='NVIDIA GeForce RTX 4090 Laptop GPU'; MemoryMiB=16376}) 'AMD64' 'Intel Core i9-13950HX'
         Install-StrataAbliterated $launch $stage $laptop $dataRoot $customModels
-        if ($state.extra.'--resident-budget-gib' -ne 28 -or $state.extra.ContainsKey('--prefill') -or
+        if ($state.extra.'--resident-budget-gib' -ne 30 -or $state.extra.'--ram-keep-gib' -ne 9 -or $state.extra.ContainsKey('--prefill') -or
             $state.extra.'--vram-reserve-mib' -ne 2048 -or $state.extra.'--conversation-cache-mib' -ne 2048 -or
             $state.extra.'--conversation-cache-slots' -ne 1 -or $state.extra.'--pcie-frac' -ne '0') { throw 'Missing laptop tuning.' }
         $state.extra.'--vram-reserve-mib' = '3072'
         Install-StrataAbliterated $launch $stage $laptop $dataRoot $customModels
         if ($state.calls -ne 2) { throw 'A larger saved reserve must be kept.' }
         $legacy = $state.extra.Clone()
+        $legacy.Remove('--ram-keep-gib')
         $legacy.Remove('--idle-unload')
         $legacy.'--resident-budget-gib' = '36'
         $legacy.'--prefill' = '8192'
@@ -352,7 +369,7 @@ if ($RuntimeOnly) {
         $plan = @{ok=$true;plan=@{settings=$saved;model=@{own_files=$true};download=@{gb=0;parts=@();engine_usable=$true}}}
         function Read-StrataHardwareProfile { $laptop }
         $upgrade = @(Get-StrataFlashUpgrade $plan)
-        foreach ($setting in @('resident-budget-gib=28','prefill=auto','conversation-cache-mib=2048','conversation-cache-slots=1','vram-reserve-mib=2048')) {
+        foreach ($setting in @('resident-budget-gib=30','ram-keep-gib=9','prefill=auto','conversation-cache-mib=2048','conversation-cache-slots=1','vram-reserve-mib=2048')) {
             if ($upgrade -notcontains $setting) { throw "Missing legacy upgrade $setting." }
         }
         foreach ($option in @('--prefill','--vram-reserve-mib','--conversation-cache-slots','--conversation-cache-mib')) {
@@ -390,6 +407,7 @@ if ($RuntimeOnly) {
                 $starts.saves++
                 $saved.extra = $next.plan.settings.extra
             }
+            Write-FlashFixture $next.plan.settings.extra
             $starts.count++
         }
         $failed = $false
@@ -408,13 +426,43 @@ if ($RuntimeOnly) {
         if ($starts.saves -ne 2 -or $saved.extra.'--idle-unload' -ne '300' -or $saved.extra.'--prefill' -ne '4096') {
             throw 'Migrate the old 900s timer once and preserve unrelated settings.'
         }
-        Write-Host 'PASS: SC117 memory tiers, safe legacy upgrade, repeat startup and custom settings.'
+        $saved.extra = $state.extra.Clone()
+        $saved.extra.'--vram-reserve-mib' = '2048'
+        $saved.extra.Remove('--ram-keep-gib')
+        $saved.extra.'--resident-budget-gib' = '29'
+        if (@(Get-StrataFlashUpgrade $plan).Count) { throw 'Custom budget overwritten.' }
+        $saved.extra.'--resident-budget-gib' = '28'
+        $saved.extra.'--ram-keep-gib' = '12'
+        if (@(Get-StrataFlashUpgrade $plan).Count) { throw 'Custom RAM reserve overwritten.' }
+        $saved.extra.Remove('--ram-keep-gib')
+        Start-StrataSavedPreset $cold $plan
+        Start-StrataSavedPreset $cold $plan
+        if ($starts.saves -ne 3 -or !(Test-StrataFlashMemory 30 9)) { throw '28 GiB migration must persist across restart.' }
+        $state.drop = $true
+        $failed = $false
+        try { Start-StrataSavedPreset $cold $plan } catch { $failed = $_.Exception.Message -like '*engine arguments*' }
+        if (!$failed) { throw 'A successful plan and preset cannot hide a dropped budget at launch.' }
+        $state.drop = $false
+        Start-StrataSavedPreset $cold $plan
+        $fixturePreset = Get-StrataFlashPresetPath
+        $bad = Get-Content -LiteralPath $fixturePreset -Raw | ConvertFrom-Json
+        $bad.extra.'--ram-keep-gib' = '0'
+        $bad | ConvertTo-Json | Set-Content -LiteralPath $fixturePreset
+        if (Test-StrataFlashMemory 30 9) { throw 'A correct running engine must not hide an incorrect saved reserve.' }
+        Write-FlashFixture $saved.extra
+        $bad = Get-Content -LiteralPath $runFile -Raw | ConvertFrom-Json
+        $bad.args += @('--resident-budget-gib','36')
+        $bad | ConvertTo-Json | Set-Content -LiteralPath $runFile
+        if (Test-StrataFlashMemory 30 9) { throw 'Duplicate budgets must not pass validation.' }
+        Write-Host 'PASS: SC117 memory tiers, safe legacy upgrade, repeat startup, dropped arguments and custom settings.'
         $state.online=$false; $state.wrong=$true
         $failed=$false
         try { Install-StrataAbliterated $launch $stage $largeProfile $dataRoot $customModels } catch { $failed=$_.Exception.Message -like '*verified baked weights*' }
         if (-not $failed) { throw 'A stock backend using the same alias must not pass readiness.' }
         Write-Host 'PASS: clean SC117 deployment, custom paths, multi-GPU settings, repeat install and wrong-weight detection.'
     }
+    $env:LOCALAPPDATA = $originalLocal
+    $env:STRATA_LAUNCH_PRESET_DIR = $originalPresets
     $env:STRATA_RUNTIME_DIR = $physical
     $token = 'a' * 64
     $name = 'launch-codex-iq3_s-128k-' + ('b' * 32) + '.ready.json'
@@ -447,6 +495,8 @@ if ($RuntimeOnly) {
     Write-Host 'PASS: Store/desktop runtime alias recovery, backup, idempotence and mismatched-child refusal.'
 } finally {
     $env:STRATA_RUNTIME_DIR = $originalRuntime
+    $env:LOCALAPPDATA = $originalLocal
+    $env:STRATA_LAUNCH_PRESET_DIR = $originalPresets
     $env:OLLAMAFORGE_RESTART_FIXTURE = $originalFixture
     # The generated absolute fixture directory is the sole recursive cleanup target.
     $resolved = [IO.Path]::GetFullPath($testRoot)

@@ -1,6 +1,7 @@
 function Get-StrataFlashTuning($Hardware) {
     $tuning = [ordered]@{
         'resident-budget-gib' = $Hardware.ResidentBudgetGiB
+        'ram-keep-gib' = $Hardware.RamKeepGiB
         'vram-reserve-mib' = $Hardware.VramReserveMiB
         'conversation-cache-mib' = $Hardware.ConversationCacheMiB
         'conversation-cache-slots' = $Hardware.ConversationCacheSlots
@@ -32,15 +33,23 @@ function Get-StrataFlashUpgrade($Plan) {
         $s.port -ne 8080 -or $s.kv -ne 'q4_0' -or $s.mtp -ne 'off' -or $s.drafting -ne 'off' -or
         [IO.Path]::GetFileName($s.model_path) -ne 'Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf' -or
         $e.STRATA_PIN_BY_NEED -ne '1' -or $e.STRATA_IQ3S_MT1 -ne '1' -or $e.'--adapt-async' -ne '1' -or
-        $e.'--conversation-cache-min-tokens' -ne '1024' -or $e.'--conversation-cache-slots' -ne '2' -or
-        $e.'--conversation-cache-mib' -ne '2560' -or $e.'--vram-reserve-mib' -notin @('1280','2048')) { return }
+        $e.'--conversation-cache-min-tokens' -ne '1024' -or $e.'--ram-keep-gib' -or
+        $e.'--vram-reserve-mib' -notin @('1280','2048')) { return }
+    $single = $e.'--conversation-cache-slots' -eq '1' -and $e.'--conversation-cache-mib' -eq '2048'
+    $dual = $e.'--conversation-cache-slots' -eq '2' -and $e.'--conversation-cache-mib' -eq '2560'
+    if (!$single -and !$dual) { return }
     $oldLaptop = $e.'--resident-budget-gib' -eq '36' -and $e.'--prefill' -eq '8192' -and $e.'--pcie-frac' -eq '0'
-    if (-not $oldLaptop -and $e.'--prefill') { return }
+    if ($oldLaptop -and !$dual) { return }
+    if (!$oldLaptop -and $e.'--prefill' -and $e.'--prefill' -ne 'auto') { return }
     $hardware = Read-StrataHardwareProfile
     if ($null -ne $s.gpus -and (@($s.gpus).Count -ne 1 -or $s.gpus[0] -ne $hardware.GpuIndex)) { return }
     $oldBudget = [int][math]::Min(48, [math]::Floor($hardware.RamGiB - 23))
-    if (-not $oldLaptop -and $e.'--resident-budget-gib' -ne [string]$oldBudget) { return }
+    $previous = [int][math]::Min(48, [math]::Max(28, [math]::Floor($hardware.RamGiB - 37)))
+    $previousDefault = $e.'--resident-budget-gib' -eq [string]$previous -and $single -eq ($previous -lt 48) -and
+        $e.'--vram-reserve-mib' -eq '2048'
+    if (!$oldLaptop -and !$previousDefault -and !($dual -and $e.'--resident-budget-gib' -eq [string]$oldBudget)) { return }
     $tuning = Get-StrataFlashTuning $hardware
+    if ($e.'--pcie-frac' -and $e.'--pcie-frac' -ne '0') { return }
     if ($oldLaptop) { $tuning['prefill'] = 'auto' }
     foreach ($entry in $tuning.GetEnumerator()) {
         $flag = '--' + $entry.Key
@@ -78,6 +87,10 @@ function Start-StrataSavedPreset($Terminal, $Plan) {
     if ($launch -notcontains $idle) { $launch += @('--set',$idle) }
     Invoke-StrataStandbyLaunch $Terminal ($launch + @('--yes','--no-tui'))
     if ($LASTEXITCODE -ne 0) { throw "Strata startup failed: $LASTEXITCODE" }
+    if ($upgrade.Count) { $settings = $preview.plan.settings }
+    if ($settings.model -eq 'IQ3_S' -and $settings.port -eq 8080) {
+        Assert-StrataFlashMemory $settings.extra.'--resident-budget-gib' $settings.extra.'--ram-keep-gib'
+    }
 }
 
 # Install the baked SC117 checkpoint under the stable API model ID used by clients.
@@ -139,7 +152,8 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
                 $tuning['vram-reserve-mib'] = [math]::Max([int]$Hardware.VramReserveMiB, [int]$s.extra.'--vram-reserve-mib')
             }
             $tuningMatches = Test-StrataFlashTuning $s $tuning
-            if ($tuningMatches -and $health.service -eq 'strata' -and $health.model -eq $model -and $props.model_path -eq $first -and
+            if ($tuningMatches -and (Test-StrataFlashMemory $Hardware.ResidentBudgetGiB $Hardware.RamKeepGiB) -and
+                $health.service -eq 'strata' -and $health.model -eq $model -and $props.model_path -eq $first -and
                 $metrics.engine.context -eq 131072 -and $metrics.engine.kv -eq 'q4_0' -and $metrics.engine.drafting -eq 'off' -and
                 $metrics.engine.cvec -in @($null,0,'off','none') -and $s.model_path -eq $first -and
                 $s.context -eq 131072 -and $s.kv -eq 'q4_0' -and $s.mtp -eq 'off' -and $s.drafting -eq 'off' -and
@@ -154,12 +168,7 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
             if (-not $oldConfig) { throw 'Cannot locate the installed IQ3_S configuration for rollback.' }
             $baseFile = Join-Path $inventory.install_dir 'strata-iq3_s.json'
             $baseBytes = [IO.File]::ReadAllBytes($oldConfig.source_config)
-            $presetDir = $env:STRATA_LAUNCH_PRESET_DIR
-            if (-not $presetDir) {
-                $configDir = if ($env:STRATA_PROFILE_DIR) { Split-Path $env:STRATA_PROFILE_DIR } else { Join-Path $env:APPDATA 'Strata' }
-                $presetDir = Join-Path $configDir 'launch-presets'
-            }
-            $presetFile = Join-Path $presetDir 'codex-iq3_s-128k.json'
+            $presetFile = Get-StrataFlashPresetPath
             $presetBytes = [IO.File]::ReadAllBytes($presetFile)
         }
         foreach ($entry in $tuning.GetEnumerator()) { $launch += @('--set', "$($entry.Key)=$($entry.Value)") }
@@ -178,6 +187,7 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
         }
         Invoke-StrataStandbyLaunch $Terminal $launch
         if ($LASTEXITCODE) { throw 'Strata could not deploy the selected SC117 files.' }
+        Assert-StrataFlashMemory $Hardware.ResidentBudgetGiB $Hardware.RamKeepGiB
         $props = Invoke-RestMethod $propsUri -TimeoutSec 15
         $engine = (Invoke-RestMethod "$endpoint/metrics" -TimeoutSec 10).engine
         if ($props.model_path -ne $first -or $engine.model -ne $model -or $engine.context -ne 131072 -or
@@ -189,7 +199,7 @@ function Install-StrataAbliterated($Terminal, $Node, $Hardware, [string]$DataDir
             & $Terminal launch --stop --preset $preset --yes --no-tui | Out-Host
             [IO.File]::WriteAllBytes($baseFile,$baseBytes)
             [IO.File]::WriteAllBytes($presetFile,$presetBytes)
-            & $Terminal launch --preset $preset --yes --no-tui | Out-Host
+            Invoke-StrataStandbyLaunch $Terminal @('launch','--preset',$preset,'--yes','--no-tui') | Out-Host
             if ($LASTEXITCODE) { Write-Warning 'Previous configuration restored; its runtime did not become ready.' }
         }
         throw

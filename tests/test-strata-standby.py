@@ -90,6 +90,29 @@ class StandbyTest(unittest.TestCase):
         service.status = {"busy": True}
         check(True)
 
+    def test_budget_probe_uses_engine_inventory_and_keeps_unknown_flags_out(self):
+        relative = Path("strata_cli/launch/params.py")
+        src = self.source / relative
+        src.parent.mkdir(parents=True)
+        original = """from pathlib import Path
+def flag_list(engine):
+    wanted = {"--existing"}
+    return tuning.engine_flag_inventory(Path(engine), wanted=wanted)
+"""
+        src.write_text(original, encoding="utf-8")
+        dest = prepare(self.source, self.cache)
+        tuning = Mock()
+        tuning.engine_flag_inventory.return_value = ["--existing", "--resident-budget-gib"]
+        module = runpy.run_path(str(dest / relative), init_globals={"tuning": tuning})
+        self.assertEqual(module["flag_list"]("engine"), ["--existing", "--resident-budget-gib"])
+        tuning.engine_flag_inventory.assert_called_once_with(
+            Path("engine"), wanted={"--existing", "--resident-budget-gib", "--ram-keep-gib"})
+        self.assertEqual(src.read_text(encoding="utf-8"), original)
+        src.write_text("# different upstream parser\n", encoding="utf-8")
+        updated = prepare(self.source, self.cache)
+        self.assertNotEqual(updated, dest)
+        self.assertEqual((updated / relative).read_bytes(), src.read_bytes())
+
     def test_fair_queue_requires_locked_probe(self):
         file = self.serve / "server.py"
         file.write_text("from serve.fifo_lock import FifoLock\n" + SERVER.replace(

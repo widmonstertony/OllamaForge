@@ -174,6 +174,41 @@ function Initialize-OllamaForgeStrata([switch]$SkipRuntimeRepair) {
 # Shared across new deployments and cold starts of existing Windows presets.
 function Get-StrataIdleSeconds { return 300 }
 
+function Get-StrataFlashPresetPath {
+    $dir = $env:STRATA_LAUNCH_PRESET_DIR
+    if (!$dir) {
+        $configDir = if ($env:STRATA_PROFILE_DIR) { Split-Path $env:STRATA_PROFILE_DIR } else { Join-Path $env:APPDATA 'Strata' }
+        $dir = Join-Path $configDir 'launch-presets'
+    }
+    Join-Path $dir 'codex-iq3_s-128k.json'
+}
+
+# A successful plan can still lose flags when Terminal builds its run config.
+# Check both persistence and the argument vector used on each lazy reload.
+function Test-StrataFlashMemory($Budget, $Keep) {
+    $path = Join-Path $env:LOCALAPPDATA 'Strata\launch\codex-iq3_s-128k.json'
+    try {
+        $live = Get-Content -LiteralPath $path -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $saved = Get-Content -LiteralPath (Get-StrataFlashPresetPath) -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch { return $false }
+    if ($live.model_name -ne 'qwen3.8-flash-next-iq3_s' -or $live.port -ne 8080 -or !$live.args) { return $false }
+    $expected = @{'--resident-budget-gib'=$Budget; '--ram-keep-gib'=$Keep}
+    foreach ($flag in $expected.Keys) {
+        $value = [string]$expected[$flag]
+        if (!$value) { continue }
+        $i = [array]::IndexOf($live.args, $flag)
+        if ($i -lt 0 -or $i -ne [array]::LastIndexOf($live.args, $flag) -or
+            [string]$live.args[$i+1] -ne $value -or [string]$saved.extra.$flag -ne $value) { return $false }
+    }
+    return $true
+}
+
+function Assert-StrataFlashMemory($Budget, $Keep) {
+    if (($Budget -or $Keep) -and !(Test-StrataFlashMemory $Budget $Keep)) {
+        throw "Strata memory settings missing from saved preset or engine arguments (resident-budget-gib=$Budget, ram-keep-gib=$Keep). Check the Terminal and engine versions."
+    }
+}
+
 function Invoke-StrataStandbyLaunch($Terminal, [object[]]$LaunchArgs) {
     # Only the official bundled Terminal has a private Python and known layout.
     # Other launchers keep Strata's own idle timer without the sampler change.
@@ -228,7 +263,10 @@ function Get-StrataHardwareProfile([double]$RamGiB, [object[]]$Gpus, [string]$Ar
     if (-not $gpu) { throw 'The IQ3_S 128K preset requires a supported NVIDIA GPU with at least 12GB VRAM. Use npm run setup for other GPUs.' }
     # The expert pool is only part of the engine's commit. Leave space for
     # long prompts, CUDA allocations, Windows and the browser on 64 GB hosts.
-    $budget = [int][math]::Min(48, [math]::Max(28, [math]::Floor($RamGiB - 37)))
+    # 64 GB systems usually expose a little under 64 GiB. On 16 GB-class
+    # GPUs and up, 30 GiB reduced file reads while 32 left too little RAM.
+    $floor = if ($RamGiB -ge 63 -and $gpu.MemoryMiB -ge 15360) { 30 } else { 28 }
+    $budget = [int][math]::Min(48, [math]::Max($floor, [math]::Floor($RamGiB - 37)))
     return [pscustomobject]@{
         RamGiB = $RamGiB
         GpuIndex = [int]$gpu.Index
@@ -236,6 +274,7 @@ function Get-StrataHardwareProfile([double]$RamGiB, [object[]]$Gpus, [string]$Ar
         CpuName = $CpuName
         VramMiB = [int]$gpu.MemoryMiB
         ResidentBudgetGiB = $budget
+        RamKeepGiB = 9
         VramReserveMiB = 2048
         ConversationCacheMiB = if ($budget -lt 48) { 2048 } else { 2560 }
         ConversationCacheSlots = if ($budget -lt 48) { 1 } else { 2 }
