@@ -303,6 +303,21 @@ npm run deploy:dual-deepseek
 
 Harness 会等另一个模型的请求处理完再释放其显存，闲置五分钟自动卸载。游戏监控开启时，进入游戏会释放空闲模型，退出游戏后按需加载。直接请求两个端口的外部程序不经过 Harness 的切换逻辑。
 
+## Windows 上的 Hermes + Strata
+
+已按上一节部署双模型、开启 Strata 游戏监控并登录 GitHub CLI 的电脑，在同一个仓库目录运行 `npm run deploy:hermes`。需要 Google Chrome。首次安装会下载固定版本的 Hermes Agent、运行环境和电脑控制驱动。已有双模型的电脑无需重装 DeepSeek。用 `npm run deploy:hermes -- -Workspace "D:\Code"` 指定工作目录，默认使用仓库的父目录。
+
+双击桌面 **Hermes + Strata**，或运行 `npm run start:hermes`。中文界面用本机 Chrome 打开，默认千问 3.8 Flash Next IQ3_S，两个模型均为 128K。在 Hermes 对话里单独发送以下命令之一，只切换本次会话。
+
+```text
+/model qwen4-35b-a3b-compact --provider custom:strata --session
+/model qwen3.8-flash-next-iq3_s --provider custom:strata --session
+```
+
+界面和路由仅监听本机 9126 和 8096。聊天复用 Strata 的 8080 和 8084，沿用五分钟闲置卸载、游戏期间暂停和退出游戏后按需加载。切换前等待另一模型的当前请求结束。工具步骤之间启动游戏可能暂停后续请求，退出后在原会话继续。电脑控制需要交互确认，GitHub 使用本机 `gh`，网页自动化使用 Hermes 的 Chrome 工具，日常 Chrome 的登录状态不会复制到自动化配置。
+
+Hermes 的独立配置和历史位于 `%LOCALAPPDATA%\OllamaForge\Hermes`。安装不会改写 Codex、OpenClaw 或 DeepSeek 的设置和历史。Chrome 拒绝接收新标签时，在原窗口按 Ctrl+T，打开 `%LOCALAPPDATA%\OllamaForge\Hermes\desktop-login\open.html`（用 Ctrl+O 选择文件），再双击桌面图标。此文件仅供当前用户使用，请勿分享。直接访问端口可能缺少一次性登录。排错可查看 `%LOCALAPPDATA%\OllamaForge\Open-HermesStrata.host.stderr.log`。
+
 ## Windows 千问 4 Compact Abliterated
 
 在 Windows x64 电脑上，从仓库根目录执行一条命令，安装模型和 Harness 并创建或更新 **DeepSeek + Strata** 桌面图标。

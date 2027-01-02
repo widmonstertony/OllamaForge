@@ -16,6 +16,8 @@ jobs:
         with:
           node-version: '24.22.3'
       - run: npm test
+      - name: Hermes configuration and Chrome launch
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B hermes/test_desktop.py
       - name: Strata standby sampler
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/test-strata-standby.py
       - name: macOS MLX request handoff
@@ -34,7 +36,7 @@ jobs:
         shell: pwsh
         run: |
           $allErrors = @()
-          Get-ChildItem -Path @('.', './windows', './tests') -Filter *.ps1 -File | ForEach-Object {
+          Get-ChildItem -Path @('.', './windows', './tests', './hermes') -Filter *.ps1 -File | ForEach-Object {
             $tokens = $null
             $fileErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$fileErrors)

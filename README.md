@@ -327,6 +327,21 @@ Open **DeepSeek + Strata** with the same shortcut or **Ctrl+Alt+D**. New chats d
 
 The first request after switching waits for outstanding inference, unloads the idle peer and loads the selected weights. The first prompt can reread conversation history. The five-minute idle timer remains enabled. Clients calling the inference endpoints directly do not use the Harness handoff.
 
+## Hermes + Strata on Windows
+
+After installing both models as described above, enable the Strata game supervisor and sign into GitHub CLI. Install Google Chrome. Run `npm run deploy:hermes` from that same checkout to add the pinned Hermes Agent, computer-use driver and desktop shortcut. Skip the DeepSeek installation if both engines are already set up. The default workspace is the parent directory of the checkout. Override it with `npm run deploy:hermes -- -Workspace "D:\Code"`.
+
+Open **Hermes + Strata** or run `npm run start:hermes`. The Chinese dashboard opens in Chrome. New chats default to Flash Next IQ3_S. Both models have 128K context. Send one command in the Hermes chat to switch for that session.
+
+```text
+/model qwen4-35b-a3b-compact --provider custom:strata --session
+/model qwen3.8-flash-next-iq3_s --provider custom:strata --session
+```
+
+The dashboard and router listen on loopback ports 9126 and 8096. Hermes shares Strata ports 8080 and 8084, waits for current work before switching and uses the existing five-minute idle unload and game pause. Resume a paused turn after the game exits. Desktop actions require interactive approval. GitHub uses `gh`. Hermes browser automation uses Chrome with its own automation state.
+
+Settings and conversations live under `%LOCALAPPDATA%\OllamaForge\Hermes`. Setup leaves Codex, OpenClaw and DeepSeek settings and history alone. If Chrome refuses a new tab, use Ctrl+T then Ctrl+O in your existing window, open `%LOCALAPPDATA%\OllamaForge\Hermes\desktop-login\open.html` and double-click the shortcut again. This private file handles one-use sign-in. Do not share it. See `%LOCALAPPDATA%\OllamaForge\Open-HermesStrata.host.stderr.log` for launcher errors.
+
 ## Qwen4 Compact Abliterated on Windows
 
 From the checkout on Windows x64, deploy the model and Harness together and create or refresh the **DeepSeek + Strata** desktop shortcut:

@@ -4,6 +4,14 @@
 !README.md
 !README.zh-CN.md
 !package.json
+!hermes/
+!hermes/configure.py
+!hermes/desktop.py
+!hermes/strata.mjs
+!hermes/test-router.mjs
+!hermes/test_desktop.py
+!hermes/Open-HermesStrata.ps1
+!hermes/Setup-HermesStrata.ps1
 !.nvmrc
 !desktop-hybrid.mjs
 !Run-HybridGateway.ps1
